@@ -1,0 +1,13 @@
+# Native (egui) port of Captura. The old Tauri app in src-tauri/ is kept as a reference
+# and builds on its own (it is not a member of this workspace).
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["src-tauri"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+panic = "abort"

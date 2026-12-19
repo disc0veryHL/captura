@@ -1,0 +1,29 @@
+[package]
+name = "captura"
+version = "2.0.0"
+description = "Captura — photo library, Picasa-style viewer and screenshot tool (native egui build)"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+captura-core = { path = "../captura-core" }
+eframe = { version = "0.33", default-features = false, features = ["wgpu", "default_fonts", "x11"] }
+tray-icon = "0.21"
+global-hotkey = "0.7"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1"
+wgpu = { version = "27", default-features = false, features = ["dx12", "wgsl"] }
+kurbo = "0.11"
+serde = { version = "1", features = ["derive"] }
+rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+sys-locale = "0.3"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+winrt-notification = "0.5"
+winreg = "0.55"
+dirs-next = "2"
+
+[dev-dependencies]
+tempfile = "3"

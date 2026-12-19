@@ -37,6 +37,15 @@ pub fn grab_at(px: i32, py: i32) -> Option<Grab> {
     Some(Grab { x, y, width: w, height: h, scale, image: m.capture_image().ok()? })
 }
 
+/// A display: physical position and size, and its DPI scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonitorRect { pub x: i32, pub y: i32, pub width: u32, pub height: u32, pub scale: f64 }
+
+pub fn monitor_at(px: i32, py: i32) -> Option<MonitorRect> {
+    let m = Monitor::from_point(px, py).ok().or_else(|| Monitor::all().ok()?.into_iter().next())?;
+    Some(MonitorRect { x: m.x().ok()?, y: m.y().ok()?, width: m.width().ok()?, height: m.height().ok()?, scale: m.scale_factor().unwrap_or(1.0) as f64 })
+}
+
 pub struct WinRect { pub x: i32, pub y: i32, pub w: u32, pub h: u32, pub title: String, pub focused: bool }
 
 /// Window rectangle in a monitor's logical pixels (what the region overlay snaps to).

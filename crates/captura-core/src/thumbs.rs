@@ -39,6 +39,13 @@ pub fn fit_within(img: RgbaImage, max: u32) -> RgbaImage {
     imageops::resize(&img, w, h, FilterType::Triangle)
 }
 
+/// Shrink so the height is at most `h` (never enlarges).
+pub fn fit_within_h(img: RgbaImage, h: u32) -> RgbaImage {
+    if img.height() <= h { return img; }
+    let w = ((img.width() as f64 * h as f64 / img.height() as f64).round() as u32).max(1);
+    imageops::resize(&img, w, h, FilterType::Triangle)
+}
+
 /// `edits` of `None`/`Null` means an untouched photo. A photo with edits needs `renderer`.
 pub fn render(path: &Path, orientation: u32, edits: Option<&Value>, want_hash: bool, renderer: Option<&EditRenderer>) -> Result<Thumbnail, String> {
     let small = fit_within(decode_oriented(path, orientation)?, WORK_MAX);

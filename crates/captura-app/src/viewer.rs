@@ -29,6 +29,11 @@ struct Editor {
     hist: Option<[[u32; 64]; 3]>,
     /// true while one slider/pointer gesture is already recorded as an undo step
     in_gesture: bool,
+    /// key of the geometry (rotation, crop, …) last uploaded to the GPU
+    geo_key: String,
+    geo_size: (u32, u32),
+    gpu_tex: Option<(egui::TextureId, [u32; 2])>,
+    hist_dirty: bool,
     crop_start: Option<Pos2>,
     /// last frame's image rect, for the crop overlay
     img_rect: Rect,
@@ -123,7 +128,10 @@ impl Viewer {
     fn canvas(&mut self, ui: &mut egui::Ui, core: &mut Core, p: &Photo, area: Rect, resp: &egui::Response) {
         let editing_crop = self.ed.as_ref().map(|e| e.tab == Tab::Crop).unwrap_or(false);
         // choose what to show
-        let (tid, tsize, label) = if let Some(tex) = self.ed.as_ref().and_then(|e| e.tex.as_ref().filter(|_| !e.compare)) {
+        let gpu_view = self.ed.as_ref().filter(|e| !e.compare).and_then(|e| e.gpu_tex);
+        let (tid, tsize, label) = if let Some((id, sz)) = gpu_view {
+            (Some(id), Vec2::new(sz[0] as f32, sz[1] as f32), None)
+        } else if let Some(tex) = self.ed.as_ref().and_then(|e| e.tex.as_ref().filter(|_| !e.compare)) {
             (Some(tex.id()), tex.size_vec2(), None)
         } else {
             match core.imgs.full(p) {
@@ -134,7 +142,7 @@ impl Viewer {
         if let Some(l) = label { ui.painter().text(area.center(), Align2::CENTER_CENTER, l, FontId::proportional(16.0), Color32::from_white_alpha(170)); return; }
         let Some(tid) = tid else { return };
         // the logical size of the picture: the real pixel size of the photo (after edits' rotation) so 100 % is true size
-        let (lw, lh) = match self.ed.as_ref().filter(|e| e.tex.is_some() && !e.compare) {
+        let (lw, lh) = match self.ed.as_ref().filter(|e| (e.tex.is_some() || e.gpu_tex.is_some()) && !e.compare) {
             Some(e) => { let (fw, fh) = pipeline::frame_size(p.w, p.h, &e.edits); let cw = e.edits.crop.filter(|_| !editing_crop).map(|c| c.w).unwrap_or(1.0); let ch = e.edits.crop.filter(|_| !editing_crop).map(|c| c.h).unwrap_or(1.0); (fw as f32 * cw, fh as f32 * ch) }
             None => { let e = p.edits.as_ref().map(Edits::from_value).unwrap_or_default(); let (fw, fh) = pipeline::frame_size(p.w, p.h, &e); let (cw, ch) = e.crop.map(|c| (c.w, c.h)).unwrap_or((1.0, 1.0)); (fw as f32 * cw, fh as f32 * ch) }
         };
@@ -347,13 +355,33 @@ impl Viewer {
             ctx.request_repaint();
         });
         let edits = p.edits.as_ref().map(Edits::from_value).unwrap_or_default();
-        self.ed = Some(Editor { src: None, loading: Some(rx), edits, undo: vec![], redo: vec![], tab: Tab::Adjust, tex: None, dirty: true, compare: false, hist: None, in_gesture: false, crop_start: None, img_rect: Rect::NOTHING });
+        self.ed = Some(Editor { src: None, loading: Some(rx), edits, undo: vec![], redo: vec![], tab: Tab::Adjust, tex: None, dirty: true, compare: false, hist: None, in_gesture: false, geo_key: String::new(), geo_size: (1, 1), gpu_tex: None, hist_dirty: false, crop_start: None, img_rect: Rect::NOTHING });
     }
 
-    fn poll_editor(&mut self, ctx: &egui::Context, core: &Core) {
+    fn poll_editor(&mut self, ctx: &egui::Context, core: &mut Core) {
         let Some(e) = &mut self.ed else { return };
         if let Some(rx) = &e.loading { if let Ok(img) = rx.try_recv() { e.loading = None; e.src = img; e.dirty = true; } }
+        if e.dirty { if let (Some(src), Some(gpu)) = (&e.src, core.gpu.as_mut()) {
+            // GPU path: only geometry is rendered on the CPU (when it changes); the shader does the rest every frame
+            let geo = Edits { rot: e.edits.rot, flip: e.edits.flip, angle: e.edits.angle, crop: e.edits.crop, ..Default::default() };
+            let key = format!("{geo:?}{}", e.tab == Tab::Crop);
+            if key != e.geo_key {
+                let img = pipeline::render_geometry(src, &geo, PREVIEW_EDGE, e.tab == Tab::Crop);
+                e.geo_size = (img.width(), img.height());
+                gpu.upload_source(&img);
+                e.geo_key = key;
+            }
+            if let Some(p) = pipeline::gpu_params(&e.edits, e.geo_size.0, e.geo_size.1) {
+                if let Some(t) = gpu.apply(&p) { e.gpu_tex = Some(t); e.tex = None; e.dirty = false; e.hist_dirty = true; }
+            } else { e.gpu_tex = None; }
+        } }
+        if e.hist_dirty && !ctx.input(|i| i.pointer.any_down()) {
+            // histogram from a small CPU render, only when no slider is being dragged
+            if let Some(src) = &e.src { e.hist = Some(pipeline::histogram(&pipeline::render_edited(src, &e.edits, 400, e.tab == Tab::Crop))); }
+            e.hist_dirty = false;
+        }
         if e.dirty { if let Some(src) = &e.src {
+            e.gpu_tex = None;
             // shortcut: rendered on the UI thread; ~1400 px keeps it interactive. Move to a worker if sliders lag.
             let img = pipeline::render_edited(src, &e.edits, PREVIEW_EDGE, e.tab == Tab::Crop);
             e.hist = Some(pipeline::histogram(&img));

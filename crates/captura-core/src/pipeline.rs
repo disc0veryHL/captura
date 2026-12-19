@@ -361,6 +361,36 @@ pub fn process_pixels(img: &mut RgbaImage, e: &Edits) {
     });
 }
 
+/// Everything the GPU preview shader needs; mirrors `process_pixels` (same LUTs, same maths).
+pub struct GpuParams { pub luts: Vec<f32>, pub sat: f32, pub vib: f32, pub vig: f32, pub grain: f32, pub gscale: f32, pub filter: u32, pub amount: f32 }
+
+/// Layout of `GpuParams::luts`: input LUT 3x256, tone LUT 1024, then the curves cross0..2, matte, faded, strong (256 each).
+pub const GPU_LUT_LEN: usize = 768 + 1024 + 6 * 256;
+
+/// `None` when the edits need a blur (clarity, sharpen, glow): those stay on the CPU path.
+pub fn gpu_params(e: &Edits, w: u32, h: u32) -> Option<GpuParams> {
+    let a = &e.adj;
+    let filt = e.filter.as_ref().and_then(|f| filter_of(&f.id).map(|id| (id, f.amount.unwrap_or(1.0))));
+    if a.clarity != 0.0 || a.sharpen != 0.0 || filt.map(|f| f.0 == F::Glow).unwrap_or(false) { return None; }
+    let expo = 2f32.powf(a.exposure * 1.5);
+    let wb = [1.0 + 0.22 * a.temp - 0.04 * a.tint, 1.0 - 0.18 * a.tint, 1.0 - 0.22 * a.temp - 0.04 * a.tint];
+    let lin = srgb_to_lin();
+    let mut luts = Vec::with_capacity(GPU_LUT_LEN);
+    for c in 0..3 {
+        for i in 0..256 {
+            let mut v = i as f32 / 255.0;
+            if let Some(au) = &e.auto { v = clamp01((v - au.lo[c]) / (au.hi[c] - au.lo[c]).max(0.05)); }
+            luts.push(to_s(lin[(v * 255.0).round() as usize] * expo * wb[c]));
+        }
+    }
+    luts.extend(tone_lut(a));
+    let cv = curves();
+    for k in 0..3 { luts.extend_from_slice(&cv.cross[k]); }
+    luts.extend_from_slice(&cv.matte); luts.extend_from_slice(&cv.faded); luts.extend_from_slice(&cv.strong);
+    let filter = filt.and_then(|(id, _)| FILTERS.iter().position(|f| filter_of(f.0) == Some(id))).map(|i| i as u32 + 1).unwrap_or(0);
+    Some(GpuParams { luts, sat: 1.0 + a.saturation, vib: a.vibrance, vig: a.vignette, grain: a.grain * 0.22, gscale: (w.max(h) as f32 / 1500.0).max(1.0), filter, amount: filt.map(|f| f.1).unwrap_or(1.0) })
+}
+
 /// Render a source with edits to an image no larger than `max_size` (use `u32::MAX` for full size).
 pub fn render_edited(src: &RgbaImage, e: &Edits, max_size: u32, ignore_crop: bool) -> RgbaImage {
     let mut out = render_geometry(src, e, max_size, ignore_crop);
@@ -390,6 +420,17 @@ pub fn histogram(img: &RgbaImage) -> [[u32; 64]; 3] {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn gpu_params_layout_and_blur_fallback() {
+        let mut e = Edits::default();
+        assert_eq!(gpu_params(&e, 800, 600).unwrap().luts.len(), GPU_LUT_LEN);
+        e.adj.clarity = 0.3;
+        assert!(gpu_params(&e, 800, 600).is_none());
+        e.adj.clarity = 0.0;
+        e.filter = Some(FilterSel { id: "invert".into(), amount: None });
+        assert_eq!(gpu_params(&e, 800, 600).unwrap().filter, 17);
+    }
 
     fn gradient(w: u32, h: u32) -> RgbaImage { RgbaImage::from_fn(w, h, |x, y| Rgba([(x * 255 / w) as u8, (y * 255 / h) as u8, 90, 255])) }
 

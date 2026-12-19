@@ -5,6 +5,7 @@ mod annot;
 mod app;
 mod clip;
 mod core;
+mod gpu;
 mod icon_data;
 mod icons;
 mod imgs;

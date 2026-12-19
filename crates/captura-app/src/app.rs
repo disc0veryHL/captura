@@ -54,6 +54,7 @@ impl Host {
         let (tx, rx) = channel::<Msg>();
         let lib = Library::open(&data_dir);
         let mut core = Core::new(ctx.clone(), lib, tx.clone());
+        core.gpu = cc.wgpu_render_state.clone().map(crate::gpu::Gpu::new);
         crate::i18n::set_language(core.s_str("language"));
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::ipc::listen(data_dir.clone(), crate::ipc::forward(tx.clone(), ctx.clone()));

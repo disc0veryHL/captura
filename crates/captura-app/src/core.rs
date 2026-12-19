@@ -71,6 +71,8 @@ pub struct Core {
     pub last_scan_version: u64,
     /// Bumped whenever `photos` changes, so views can cache their filtered lists.
     pub gen: u64,
+    /// GPU photo-preview pipeline; `None` when the backend is not wgpu or setup failed.
+    pub gpu: Option<crate::gpu::Gpu>,
     regenerated: std::collections::HashSet<String>,
 }
 
@@ -83,7 +85,7 @@ impl Core {
         let mut c = Core {
             ctx, lib, imgs, thumbq, pal: Palette::new(true, None), settings: Extra::new(), keymap: Keymap::default(), photos: vec![], albums: vec![],
             folders: vec![], scan: ScanStatus::default(), by_id: HashMap::new(), toasts: vec![], edit_clipboard: None, cmds: vec![], tx,
-            hotkey_status: HashMap::new(), picked: vec![], last_scan_version: 0, gen: 0, regenerated: Default::default(),
+            hotkey_status: HashMap::new(), picked: vec![], last_scan_version: 0, gen: 0, gpu: None, regenerated: Default::default(),
         };
         c.reload();
         c.refresh_palette();

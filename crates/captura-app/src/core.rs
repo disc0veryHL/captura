@@ -71,6 +71,7 @@ pub struct Core {
     pub last_scan_version: u64,
     /// Bumped whenever `photos` changes, so views can cache their filtered lists.
     pub gen: u64,
+    regenerated: std::collections::HashSet<String>,
 }
 
 pub const DEFAULT_HOTKEYS: [(&str, &str); 4] = [("region", "Control+PrintScreen"), ("screen", "PrintScreen"), ("window", "Alt+PrintScreen"), ("last", "Control+Shift+PrintScreen")];
@@ -82,7 +83,7 @@ impl Core {
         let mut c = Core {
             ctx, lib, imgs, thumbq, pal: Palette::new(true, None), settings: Extra::new(), keymap: Keymap::default(), photos: vec![], albums: vec![],
             folders: vec![], scan: ScanStatus::default(), by_id: HashMap::new(), toasts: vec![], edit_clipboard: None, cmds: vec![], tx,
-            hotkey_status: HashMap::new(), picked: vec![], last_scan_version: 0, gen: 0,
+            hotkey_status: HashMap::new(), picked: vec![], last_scan_version: 0, gen: 0, regenerated: Default::default(),
         };
         c.reload();
         c.refresh_palette();
@@ -113,8 +114,10 @@ impl Core {
     /// Per-frame housekeeping: finished thumbnails, scan progress, expired toasts.
     pub fn tick(&mut self) {
         self.imgs.poll();
+        for id in self.imgs.take_bad() { if self.regenerated.insert(id.clone()) { self.thumbq.enqueue(&id, true); } }
         let done = self.thumbq.take_finished();
         for id in done {
+            self.imgs.forget_thumb(&id);
             if let (Some(p), Some(i)) = (self.lib.get_photo(&id), self.by_id.get(&id).copied()) { self.photos[i] = p; self.gen += 1; }
         }
         let sc = self.lib.scan_status();

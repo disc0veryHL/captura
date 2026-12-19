@@ -40,6 +40,7 @@ pub struct Host {
     capturing: bool,
     /// While a capture is being prepared our own windows are not shown (so they stay out of the shot).
     suspended: bool,
+    had_window: bool,
     last_region: Option<(i32, i32, [f32; 4])>,
     next_id: u64,
     data_dir: PathBuf,
@@ -78,7 +79,7 @@ impl Host {
         }
         let mut host = Host {
             core, rx, library: None, viewers: vec![], editors: vec![], pins: vec![], tools: tools::Tools::default(), region: None, tray: None,
-            hotkeys: GlobalHotKeyManager::new().ok(), registered: vec![], hotkey_modes: modes, capturing: false, suspended: false,
+            hotkeys: GlobalHotKeyManager::new().ok(), registered: vec![], hotkey_modes: modes, capturing: false, suspended: false, had_window: false,
             last_region: None, next_id: 1, data_dir, _guard: guard,
         };
         host.register_hotkeys();
@@ -171,7 +172,7 @@ impl Host {
         if self.capturing { return; }
         self.capturing = true;
         let from_app = self.core.ctx.input(|i| i.viewport().focused == Some(true)) || self.any_focus();
-        self.suspended = from_app;
+        if from_app { self.set_windows_visible(false); self.suspended = true; }
         let (tx, ctx) = (self.core.tx.clone(), self.core.ctx.clone());
         let last = self.last_region;
         std::thread::spawn(move || {
@@ -197,11 +198,22 @@ impl Host {
         ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)))
     }
 
-    fn finish_capture_state(&mut self) { self.capturing = false; self.suspended = false; self.core.ctx.request_repaint(); }
+    /// Hide or show our own windows (they must stay out of the screenshot but keep their size and place).
+    fn set_windows_visible(&self, vis: bool) {
+        let c = &self.core.ctx;
+        let send = |id: egui::ViewportId| c.send_viewport_cmd_to(id, egui::ViewportCommand::Visible(vis));
+        if self.library.is_some() { send(egui::ViewportId::from_hash_of("library")); }
+        for v in &self.viewers { send(egui::ViewportId::from_hash_of(("viewer", v.id))); }
+        for e in &self.editors { send(egui::ViewportId::from_hash_of(("shot", e.id()))); }
+    }
+
+    fn resume_windows(&mut self) { if self.suspended { self.suspended = false; self.set_windows_visible(true); } }
+
+    fn finish_capture_state(&mut self) { self.capturing = false; self.resume_windows(); self.core.ctx.request_repaint(); }
 
     /// ShareX-style after-capture tasks: save, copy, open the editor.
     fn after_capture(&mut self, img: image::RgbaImage) {
-        self.suspended = false;
+        self.resume_windows();
         let (keep, copy, editor, notify) = self.core.after_capture();
         let base = Self::screenshot_base(&self.core);
         let (lib, tx, ctx) = (self.core.lib.clone(), self.core.tx.clone(), self.core.ctx.clone());
@@ -292,9 +304,9 @@ impl eframe::App for Host {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.core.tick();
         self.handle_msgs();
-        if !self.suspended {
+        {
             if let Some(l) = &mut self.library {
-                if !l.show(ctx, &mut self.core) { self.library = None; if self.core.s_bool("trayOnClose", true) { } else { self.core.cmds.push(Cmd::Quit); } }
+                if !l.show(ctx, &mut self.core) { self.library = None; }
             }
             let core = &mut self.core;
             self.viewers.retain_mut(|v| v.show(ctx, core));
@@ -316,6 +328,9 @@ impl eframe::App for Host {
         // pins requested by editors
         for img in crate::pin::take_requests() { let id = self.id(); self.pins.push(Pin::new(id, img)); }
         self.handle_cmds();
+        // without the tray the app ends with its last window
+        let any = self.library.is_some() || !self.viewers.is_empty() || !self.editors.is_empty() || !self.pins.is_empty() || self.region.is_some() || self.capturing;
+        if any { self.had_window = true; } else if self.had_window && !self.core.s_bool("trayOnClose", true) { self.core.lib.flush(); std::process::exit(0); }
         
         if self.library.is_none() && self.viewers.is_empty() && self.editors.is_empty() { ctx.request_repaint_after(Duration::from_secs(1)); }
         let _ = trv;

@@ -27,6 +27,8 @@ struct Editor {
     dirty: bool,
     compare: bool,
     hist: Option<[[u32; 64]; 3]>,
+    /// true while one slider/pointer gesture is already recorded as an undo step
+    in_gesture: bool,
     crop_start: Option<Pos2>,
     /// last frame's image rect, for the crop overlay
     img_rect: Rect,
@@ -345,7 +347,7 @@ impl Viewer {
             ctx.request_repaint();
         });
         let edits = p.edits.as_ref().map(Edits::from_value).unwrap_or_default();
-        self.ed = Some(Editor { src: None, loading: Some(rx), edits, undo: vec![], redo: vec![], tab: Tab::Adjust, tex: None, dirty: true, compare: false, hist: None, crop_start: None, img_rect: Rect::NOTHING });
+        self.ed = Some(Editor { src: None, loading: Some(rx), edits, undo: vec![], redo: vec![], tab: Tab::Adjust, tex: None, dirty: true, compare: false, hist: None, in_gesture: false, crop_start: None, img_rect: Rect::NOTHING });
     }
 
     fn poll_editor(&mut self, ctx: &egui::Context, core: &Core) {
@@ -451,7 +453,8 @@ impl Viewer {
                 }
             }
         });
-        if e.edits != before { e.dirty = true; if e.tab != Tab::Adjust || true { e.push_history(before); } }
+        if e.edits != before { e.dirty = true; if !e.in_gesture { e.push_history(before); e.in_gesture = true; } }
+        if !ui.input(|i| i.pointer.any_down()) { e.in_gesture = false; }
         ui.add_space(8.0);
         ui.separator();
         ui.horizontal(|ui| {
@@ -474,10 +477,9 @@ impl Viewer {
 impl Editor {
     fn push_history(&mut self, before: Edits) {
         // collapse a slider drag into one step: only push when the previous top differs
-        if self.undo.last() != Some(&before) && !self.dragging_marker() { self.undo.push(before); if self.undo.len() > 80 { self.undo.remove(0); } }
+        if self.undo.last() != Some(&before) { self.undo.push(before); if self.undo.len() > 80 { self.undo.remove(0); } }
         self.redo.clear();
     }
-    fn dragging_marker(&self) -> bool { false }
     fn undo_step(&mut self) { if let Some(e) = self.undo.pop() { self.redo.push(std::mem::replace(&mut self.edits, e)); self.dirty = true; } }
     fn redo_step(&mut self) { if let Some(e) = self.redo.pop() { self.undo.push(std::mem::replace(&mut self.edits, e)); self.dirty = true; } }
 }

@@ -50,6 +50,8 @@ pub struct ShotEditor {
 }
 
 impl ShotEditor {
+    pub fn id(&self) -> u64 { self.id }
+
     pub fn new(id: u64, photo: Photo) -> ShotEditor {
         let (tx, rx) = channel();
         let path = photo.path.clone();

@@ -93,6 +93,7 @@ pub struct Imgs {
     failed: HashSet<String>,
     full: HashMap<String, (FullTex, u64)>,
     tick: u64,
+    bad: Vec<String>,
 }
 
 impl Imgs {
@@ -114,7 +115,7 @@ impl Imgs {
                 ctx.request_repaint();
             });
         }
-        Imgs { lib, ctx, jobs: jtx, done: drx, thumbs: HashMap::new(), pending: HashSet::new(), failed: HashSet::new(), full: HashMap::new(), tick: 0 }
+        Imgs { lib, ctx, jobs: jtx, done: drx, thumbs: HashMap::new(), pending: HashSet::new(), failed: HashSet::new(), full: HashMap::new(), tick: 0, bad: vec![] }
     }
 
     /// Drain finished jobs into textures; call once per frame.
@@ -124,7 +125,11 @@ impl Imgs {
             match d {
                 Done::Thumb(key, img) => {
                     self.pending.remove(&key);
-                    if let Some(c) = img { let t = self.ctx.load_texture(&key, c, TextureOptions::LINEAR); self.thumbs.insert(key, (t, self.tick)); }
+                    match img {
+                        Some(c) => { let t = self.ctx.load_texture(&key, c, TextureOptions::LINEAR); self.thumbs.insert(key, (t, self.tick)); }
+                        // unreadable thumbnail file: remember the photo so the core can regenerate it
+                        None => { if let Some(id) = key.split(':').next() { self.bad.push(id.to_string()); } self.failed.insert(key); }
+                    }
                 }
                 Done::Full { key, preview, img } => {
                     if !preview { self.pending.remove(&format!("full:{key}")); }
@@ -153,6 +158,7 @@ impl Imgs {
     pub fn thumb(&mut self, p: &Photo) -> Option<&TextureHandle> {
         let token = p.thumb.as_ref()?;
         let key = format!("{}:{token}", p.id);
+        if self.failed.contains(&key) { return None; }
         if self.thumbs.contains_key(&key) {
             let e = self.thumbs.get_mut(&key).unwrap();
             e.1 = self.tick;
@@ -176,6 +182,12 @@ impl Imgs {
         let tick = self.tick;
         self.full.get_mut(&key).map(|e| { e.1 = tick; &e.0 })
     }
+
+    /// Photos whose thumbnail file could not be read since the last call.
+    pub fn take_bad(&mut self) -> Vec<String> { std::mem::take(&mut self.bad) }
+
+    /// A thumbnail was rewritten: drop cached failures/textures of that photo so it is read again.
+    pub fn forget_thumb(&mut self, id: &str) { let p = format!("{id}:"); self.failed.retain(|k| !k.starts_with(&p)); self.thumbs.retain(|k, _| !k.starts_with(&p)); }
 
     pub fn failed(&self, p: &Photo) -> bool { self.failed.contains(&Self::full_key(p)) }
 

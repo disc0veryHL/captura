@@ -95,9 +95,13 @@ impl Export {
             self.rx = None;
             match r { Ok(n) => { core.toast(trv("Exported {n} photos", &[("n", n.to_string())])); return false; } Err(e) => self.msg = e }
         } }
-        let (mut go, mut cancel) = (false, false);
+        let (mut go, mut cancel, mut open) = (false, false, true);
         let busy = self.rx.is_some();
-        let open = ui::modal(ctx, core.pal, &tr("Export"), 440.0, |ui| {
+        // own window: the host's root viewport is invisible, a modal there would never be seen
+        let b = egui::ViewportBuilder::default().with_title(tr("Export")).with_inner_size([540.0, 380.0]);
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("export", self.id)), b, |ctx, _| {
+        if ctx.input(|i| i.viewport().close_requested()) { open = false; return; }
+        open = ui::modal(ctx, core.pal, &tr("Export"), 440.0, |ui| {
             ui.label(trv("{n} photos", &[("n", self.photos.len().to_string())]));
             ui.add_space(8.0);
             ui.horizontal(|ui| { ui.label(tr("Format")); ui.selectable_value(&mut self.format, 0, "JPEG"); ui.selectable_value(&mut self.format, 1, "PNG"); });
@@ -113,6 +117,7 @@ impl Export {
                 if ui::plain(ui, None, &tr("Cancel"), core).clicked() { cancel = true; }
                 if busy { ui.add(egui::Spinner::new()); } else if ui::primary(ui, Some("export"), &tr("Export"), core).clicked() { go = true; }
             });
+        });
         });
         if go {
             let (tx, rx) = channel();
@@ -178,8 +183,11 @@ impl Collage {
             self.img = Some(img);
             self.dirty = false;
         }
-        let (mut save, mut cancel) = (false, false);
-        let open = ui::modal(ctx, core.pal, &tr("Collage"), 980.0, |ui| {
+        let (mut save, mut cancel, mut open) = (false, false, true);
+        let b = egui::ViewportBuilder::default().with_title(tr("Collage")).with_inner_size([1060.0, 700.0]);
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("collage", self.id)), b, |ctx, _| {
+        if ctx.input(|i| i.viewport().close_requested()) { open = false; return; }
+        open = ui::modal(ctx, core.pal, &tr("Collage"), 980.0, |ui| {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(220.0);
@@ -196,6 +204,7 @@ impl Collage {
                 ui.separator();
                 match &self.tex { Some(t) => { let s = t.size_vec2(); let k = (700.0 / s.x).min(520.0 / s.y); ui.image((t.id(), s * k)); } None => { ui.add(egui::Spinner::new()); } }
             });
+        });
         });
         if save { if let Some(img) = &self.img {
             let bytes = captura_core::capture::encode_jpeg(&image::DynamicImage::ImageRgba8(img.clone()).to_rgb8(), 92);

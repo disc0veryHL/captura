@@ -168,7 +168,9 @@ impl Imgs {
     pub fn full(&mut self, p: &Photo) -> Option<&FullTex> {
         let key = Self::full_key(p);
         if self.failed.contains(&key) { return None; }
-        if self.pending.insert(format!("full:{key}")) && !self.full.get(&key).map(|e| !e.0.is_preview).unwrap_or(false) {
+        // check "loaded" first: a pending mark left on a loaded entry would block reloading it after eviction
+        let loaded = self.full.get(&key).map(|e| !e.0.is_preview).unwrap_or(false);
+        if !loaded && self.pending.insert(format!("full:{key}")) {
             let _ = self.jobs.send(Job::Full { key: key.clone(), photo: Box::new(p.clone()) });
         }
         let tick = self.tick;

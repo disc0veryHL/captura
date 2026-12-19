@@ -142,7 +142,7 @@ impl ShotEditor {
                 core.toast(format!("{} {}", tr("Saved"), path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
                 if overwrite {
                     // the file on disk now already contains the annotations
-                    if let Ok(i) = image::open(&path) { self.base = Some(i.to_rgba8()); self.anns.clear(); self.undo.clear(); self.redo.clear(); self.crop = None; self.dirty = true; }
+                    if let Ok(i) = image::open(&path) { self.base = Some(i.to_rgba8()); self.anns.clear(); self.sel = None; self.undo.clear(); self.redo.clear(); self.crop = None; self.dirty = true; }
                 }
             }
             Err(e) => core.toast(e),
@@ -246,14 +246,15 @@ impl ShotEditor {
                 if resp.drag_stopped() { self.moving = false; }
             }
             Tool::Crop => {
-                if resp.drag_started() { self.crop_drag = ptr; }
+                // undo restores the crop from before this drag
+                if resp.drag_started() { self.crop_drag = ptr; self.push_undo(); }
                 if let (true, Some(s), Some(q)) = (resp.dragged(), self.crop_drag, ptr) {
                     let (a, b) = (to_img(s), to_img(q));
                     let (iw, ih) = self.base.as_ref().map(|b| (b.width() as f32, b.height() as f32)).unwrap_or((1.0, 1.0));
                     let (x0, y0, x1, y1) = (a.0.min(b.0).clamp(0.0, iw), a.1.min(b.1).clamp(0.0, ih), a.0.max(b.0).clamp(0.0, iw), a.1.max(b.1).clamp(0.0, ih));
                     if x1 - x0 > 4.0 && y1 - y0 > 4.0 { self.crop = Some((x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)); }
                 }
-                if resp.drag_stopped() { if self.crop_drag.take().is_some() { self.undo.push((self.anns.clone(), None)); self.dirty_doc = true; self.redo.clear(); } }
+                if resp.drag_stopped() { self.crop_drag = None; }
             }
         }
         // selection outline and crop overlay

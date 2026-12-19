@@ -61,7 +61,8 @@ impl Viewer {
 
     fn cur(&self, core: &Core) -> Option<Photo> {
         let p = self.list.get(self.index)?;
-        Some(core.photo(&p.id).cloned().unwrap_or_else(|| p.clone()))
+        // files opened from Explorer are not in `core.photos`; read them back so star/rotate/edits show
+        Some(core.photo(&p.id).cloned().or_else(|| core.lib.get_photo(&p.id)).unwrap_or_else(|| p.clone()))
     }
 
     fn go(&mut self, to: isize) {
@@ -182,7 +183,8 @@ impl Viewer {
         p.rect_stroke(r, 0, Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Middle);
         for k in 1..3 { let f = k as f32 / 3.0; p.line_segment([Pos2::new(r.left() + r.width() * f, r.top()), Pos2::new(r.left() + r.width() * f, r.bottom())], Stroke::new(1.0, Color32::from_white_alpha(90))); p.line_segment([Pos2::new(r.left(), r.top() + r.height() * f), Pos2::new(r.right(), r.top() + r.height() * f)], Stroke::new(1.0, Color32::from_white_alpha(90))); }
         // drag on the picture = new crop rectangle
-        if resp.drag_started() { e.crop_start = resp.interact_pointer_pos(); }
+        // crop drags change the edits outside the panel's before/after check: record the undo step here
+        if resp.drag_started() { e.crop_start = resp.interact_pointer_pos(); let before = e.edits.clone(); e.push_history(before); }
         if let (true, Some(s), Some(q)) = (resp.dragged(), e.crop_start, resp.interact_pointer_pos()) {
             let a = Pos2::new(s.x.clamp(rect.left(), rect.right()), s.y.clamp(rect.top(), rect.bottom()));
             let b = Pos2::new(q.x.clamp(rect.left(), rect.right()), q.y.clamp(rect.top(), rect.bottom()));
@@ -192,7 +194,7 @@ impl Viewer {
                 e.dirty = true;
             }
         }
-        if resp.drag_stopped() { e.crop_start = None; e.push_history_if_changed(); }
+        if resp.drag_stopped() { e.crop_start = None; }
     }
 
     // ---------- chrome (top bar, arrows, filmstrip) ----------
@@ -224,7 +226,7 @@ impl Viewer {
         if btn(ui, "rotate-ccw", &tr("Rotate counter-clockwise"), false) { self.rotate(core, p, -1); }
         if btn(ui, "star", &tr("Star"), p.star) { core.patch(&[p.id.clone()], PhotoPatch { star: Some(!p.star), ..Default::default() }); }
         if self.standalone && !self.in_library && btn(ui, "plus", &tr("Add this folder to the library"), false) {
-            if let Some(dir) = std::path::Path::new(&p.path).parent() { match core.lib.add_folder(dir) { Ok(_) => { core.reload(); core.toast(tr("Folder added")); } Err(e) => core.toast(e) } }
+            if let Some(dir) = std::path::Path::new(&p.path).parent() { match core.lib.add_folder(dir) { Ok(_) => { self.in_library = true; core.reload(); core.toast(tr("Folder added")); } Err(e) => core.toast(e) } }
         }
         // arrows
         for (dir, ic) in [(-1isize, "chevron-left"), (1, "chevron-right")] {
@@ -476,7 +478,6 @@ impl Editor {
         self.redo.clear();
     }
     fn dragging_marker(&self) -> bool { false }
-    fn push_history_if_changed(&mut self) {}
     fn undo_step(&mut self) { if let Some(e) = self.undo.pop() { self.redo.push(std::mem::replace(&mut self.edits, e)); self.dirty = true; } }
     fn redo_step(&mut self) { if let Some(e) = self.redo.pop() { self.undo.push(std::mem::replace(&mut self.edits, e)); self.dirty = true; } }
 }

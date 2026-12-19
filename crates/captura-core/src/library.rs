@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::thread;
 use std::time::Duration;
@@ -33,6 +34,7 @@ pub struct Library {
     inner: Mutex<Inner>,
     scan: Mutex<ScanStatus>,
     scanned_once: Mutex<bool>,
+    rescan_again: AtomicBool,
     lib_file: PathBuf,
     thumb_dir: PathBuf,
     saver: Mutex<Sender<()>>,
@@ -46,7 +48,13 @@ impl Library {
         let thumb_dir = data_dir.join("thumbs");
         let _ = fs::create_dir_all(&thumb_dir);
         let lib_file = data_dir.join("library.json");
-        let mut lib: LibraryFile = fs::read_to_string(&lib_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let text = fs::read_to_string(&lib_file).ok();
+        let parsed = text.as_deref().and_then(|t| serde_json::from_str::<LibraryFile>(t).ok());
+        if parsed.as_ref().map(|l| l.version != 1).unwrap_or(true) && text.is_some_and(|t| !t.trim().is_empty()) {
+            // a file the typed model cannot read (or another version) would be overwritten by the reset below: keep a copy
+            let _ = fs::copy(&lib_file, data_dir.join(format!("library.json.broken-{}", now_ms() as u64)));
+        }
+        let mut lib: LibraryFile = parsed.unwrap_or_default();
         if !lib_file.exists() || lib.version != 1 || (lib.folders.is_empty() && lib.photos.is_empty() && lib.settings.is_empty()) {
             let pics = dirs_next::picture_dir().filter(|p| p.exists());
             let base = pics.clone().or_else(dirs_next::home_dir).unwrap_or_default();
@@ -56,7 +64,7 @@ impl Library {
         let (tx, rx) = channel::<()>();
         let me = Arc::new(Library {
             inner: Mutex::new(Inner { lib, temp: Default::default() }), scan: Mutex::new(ScanStatus::default()),
-            scanned_once: Mutex::new(false), lib_file, thumb_dir, saver: Mutex::new(tx), renderer: RwLock::new(Some(Arc::new(|img, e| crate::pipeline::render_thumb(img, e, thumbs::THUMB_H, thumbs::THUMB_MAX_W)))),
+            scanned_once: Mutex::new(false), rescan_again: AtomicBool::new(false), lib_file, thumb_dir, saver: Mutex::new(tx), renderer: RwLock::new(Some(Arc::new(|img, e| crate::pipeline::render_thumb(img, e, thumbs::THUMB_H, thumbs::THUMB_MAX_W)))),
         });
         // debounced saver; ends when the library is dropped
         let weak: Weak<Library> = Arc::downgrade(&me);
@@ -334,7 +342,8 @@ impl Library {
     pub fn rescan(self: &Arc<Self>) {
         {
             let mut sc = self.scan.lock().unwrap();
-            if sc.running { return; }
+            // a folder added mid-scan is not in the running scan's roots: scan again afterwards
+            if sc.running { self.rescan_again.store(true, Ordering::SeqCst); return; }
             *sc = ScanStatus { running: true, version: sc.version, ..Default::default() };
         }
         let me = self.clone();
@@ -354,10 +363,13 @@ impl Library {
                 g.lib.scanned_at = Some(now_ms());
             }
             me.save();
-            let mut sc = me.scan.lock().unwrap();
-            sc.running = false;
-            sc.root.clear();
-            sc.version += 1;
+            {
+                let mut sc = me.scan.lock().unwrap();
+                sc.running = false;
+                sc.root.clear();
+                sc.version += 1;
+            }
+            if me.rescan_again.swap(false, Ordering::SeqCst) { me.rescan(); }
         });
     }
 
@@ -580,5 +592,16 @@ mod tests {
         assert_eq!(back["photos"]["abc"]["futureRec"], "x");
         assert_eq!(back["photos"]["abc"]["user"]["futureUser"], json!([1]));
         assert_eq!(back["settings"]["theme"], "light");
+    }
+
+    #[test]
+    fn unreadable_library_is_backed_up_before_reset() {
+        let data = tempfile::tempdir().unwrap();
+        let odd = r#"{"version":1,"folders":[],"photos":{"a":{"id":"a","w":null}},"settings":{}}"#;
+        fs::write(data.path().join("library.json"), odd).unwrap();
+        let lib = Library::open(data.path());
+        lib.flush();
+        let backup = fs::read_dir(data.path()).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("library.json.broken-")).unwrap();
+        assert_eq!(fs::read_to_string(backup.path()).unwrap(), odd);
     }
 }

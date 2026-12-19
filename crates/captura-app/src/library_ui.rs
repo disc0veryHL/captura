@@ -77,8 +77,11 @@ impl LibraryUi {
     fn frame(&mut self, ctx: &egui::Context, core: &mut Core) {
         self.handle_picked(core);
         self.handle_drops(ctx, core);
-        self.handle_keys(ctx, core);
+        // set by the "Open" action of the album-created toast
+        if let Some(Value::String(id)) = core.settings.remove("__open_album") { self.set_view(View::Album(id)); }
+        // before handle_keys: it indexes `core.photos` through `self.list`, which a reload may have invalidated
         self.refresh_list(core);
+        self.handle_keys(ctx, core);
         let pal = core.pal;
         egui::SidePanel::left("sidebar").exact_width(248.0).resizable(false)
             .frame(egui::Frame::new().fill(pal.bg2).stroke(Stroke::new(1.0, pal.line))).show(ctx, |ui| self.sidebar(ui, core));
@@ -440,7 +443,8 @@ impl LibraryUi {
             for g in &layout.groups {
                 let gh = g.rows.last().map(|r| r.y + thumb_h).unwrap_or(g.head_y);
                 if gh < vp.top() - 50.0 || g.head_y > vp.bottom() + 50.0 { continue; }
-                if !g.title.is_empty() || !self.view_is_folder() {
+                // same rule as build_layout's `has_head` (grouped titles are never empty): no header space, no header
+                if !g.title.is_empty() {
                     let hp = origin + Vec2::new(2.0, g.head_y + 12.0);
                     ui.painter().text(hp, Align2::LEFT_TOP, &g.title, FontId::proportional(15.0), pal.text);
                     let tw = ui.painter().layout_no_wrap(g.title.clone(), FontId::proportional(15.0), pal.text).size().x;
@@ -762,7 +766,6 @@ impl LibraryUi {
             PromptKind::RenameAlbum(id) => { core.lib.update_album(&id, Some(&value), None); core.reload(); }
             PromptKind::AddTag(ids) => { core.patch(&ids, PhotoPatch { add_tag: Some(value.clone()), ..Default::default() }); core.toast(trv("Tagged {n} photos “{tag}”", &[("n", ids.len().to_string()), ("tag", value)])); }
         }
-        if let Some(Value::String(id)) = core.settings.remove("__open_album") { self.set_view(View::Album(id)); }
     }
 }
 

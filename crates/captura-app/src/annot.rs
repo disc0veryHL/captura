@@ -133,6 +133,7 @@ fn draw_text(pm: &mut Pixmap, text: &str, x: f32, y: f32, size: f32, c: [u8; 4])
                 let i = (py as usize * w as usize + px as usize) * 4;
                 let d = pm.data_mut();
                 for k in 0..3 { d[i + k] = ((c[k] as u32 * a + d[i + k] as u32 * (255 - a)) / 255) as u8; }
+                d[i + 3] = (a + d[i + 3] as u32 * (255 - a) / 255) as u8; // premultiplied "over"
             } }
             cx += m.advance_width;
         }
@@ -157,7 +158,9 @@ fn path_rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path>
 pub fn render(base: &RgbaImage, anns: &[Ann], crop: Option<(u32, u32, u32, u32)>) -> RgbaImage {
     let (w, h) = (base.width(), base.height());
     let Some(mut pm) = Pixmap::new(w, h) else { return base.clone() };
-    pm.data_mut().copy_from_slice(base.as_raw()); // base is opaque, so premultiplied == straight
+    // tiny-skia works on premultiplied pixels; a PNG opened from the library may be transparent
+    pm.data_mut().copy_from_slice(base.as_raw());
+    for px in pm.data_mut().chunks_exact_mut(4) { let a = px[3] as u32; for c in 0..3 { px[c] = ((px[c] as u32 * a + 127) / 255) as u8; } }
     let id = Transform::identity();
     for a in anns {
         let (x0, y0, x1, y1) = a.bounds();
@@ -241,7 +244,8 @@ pub fn render(base: &RgbaImage, anns: &[Ann], crop: Option<(u32, u32, u32, u32)>
             },
         }
     }
-    let mut out = RgbaImage::from_raw(w, h, pm.take()).unwrap_or_else(|| base.clone());
+    let straight: Vec<u8> = pm.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();
+    let mut out = RgbaImage::from_raw(w, h, straight).unwrap_or_else(|| base.clone());
     if let Some((x, y, cw, ch)) = crop { out = image::imageops::crop_imm(&out, x.min(w - 1), y.min(h - 1), cw.min(w - x.min(w - 1)).max(1), ch.min(h - y.min(h - 1)).max(1)).to_image(); }
     out
 }
@@ -264,5 +268,13 @@ mod tests {
         let base = RgbaImage::from_pixel(60, 60, image::Rgba([0, 0, 0, 255]));
         let mut a = Ann::new(Kind::Rect, (10.0, 10.0), [255, 255, 255, 255], 4.0); a.b = (50.0, 50.0);
         assert_ne!(render(&base, &[a], None), base);
+    }
+    #[test]
+    fn transparent_pixels_keep_their_colour() {
+        let base = RgbaImage::from_pixel(8, 8, image::Rgba([200, 100, 50, 128]));
+        let out = render(&base, &[], None);
+        let p = out.get_pixel(3, 3).0;
+        assert_eq!(p[3], 128);
+        assert!((p[0] as i32 - 200).abs() <= 2 && (p[1] as i32 - 100).abs() <= 2 && (p[2] as i32 - 50).abs() <= 2, "{p:?}");
     }
 }

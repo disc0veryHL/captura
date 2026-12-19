@@ -84,11 +84,15 @@ impl Viewer {
         let mut keep = true;
         let fs = *self.fullscreen.get_or_insert_with(|| core.s_bool("viewerFullscreen", true));
         let vid = egui::ViewportId::from_hash_of(("viewer", self.id));
-        let mut b = egui::ViewportBuilder::default().with_title("Captura viewer").with_inner_size([1280.0, 820.0]).with_min_inner_size([640.0, 420.0]).with_fullscreen(fs).with_decorations(!fs);
+        let mut b = egui::ViewportBuilder::default().with_title("Captura viewer").with_inner_size([1280.0, 820.0]).with_min_inner_size([640.0, 420.0]).with_decorations(false);
         if let Some(i) = crate::app::window_icon() { b = b.with_icon(i); }
         ctx.show_viewport_immediate(vid, b, |ctx, _| {
             if ctx.input(|i| i.viewport().close_requested()) { keep = false; return; }
-            if !self.started { self.started = true; ctx.send_viewport_cmd(egui::ViewportCommand::Focus); if self.want_edit { self.start_edit(core); } }
+            if !self.started {
+                self.started = true;
+                if fs { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true)); } else { center_window(ctx); }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus); if self.want_edit { self.start_edit(core); }
+            }
             keep = self.frame(ctx, core);
         });
         keep
@@ -117,7 +121,15 @@ impl Viewer {
             let area = ui.max_rect();
             let resp = ui.interact(area, egui::Id::new("canvas"), Sense::click_and_drag());
             self.canvas(ui, core, &p, area, &resp);
+            let windowed = self.fullscreen == Some(false);
+            if windowed && bar_visible {
+                // the window has no OS title bar: the top bar drags it, a double click maximises
+                let r = ui.interact(Rect::from_min_size(area.min, Vec2::new(area.width(), 52.0)), egui::Id::new("win-drag"), Sense::click_and_drag());
+                if r.drag_started() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag); }
+                if r.double_clicked() { let m = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false)); ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!m)); }
+            }
             if bar_visible { close = self.chrome(ui, core, &p, area); }
+            if windowed { window_grips(ui, area); }
             // thin frame so the borderless window stays visible; a close button appears when the pointer is near the top-right corner
             ui.painter().rect_stroke(area.shrink(0.5), 0, Stroke::new(1.0, Color32::from_white_alpha(46)), egui::StrokeKind::Inside);
             if !bar_visible {
@@ -309,7 +321,8 @@ impl Viewer {
         let fs = !self.fullscreen.unwrap_or(true);
         self.fullscreen = Some(fs);
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fs));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!fs));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
+        if !fs { center_window(ctx); }
     }
 
     fn rotate(&mut self, core: &mut Core, p: &Photo, dir: i32) {
@@ -572,4 +585,34 @@ fn info_panel(ui: &mut egui::Ui, core: &mut Core, p: &Photo) {
     for (k, v) in rows { ui.label(egui::RichText::new(k).size(11.0).color(pal.text3)); ui.label(egui::RichText::new(v).size(13.0)); ui.add_space(6.0); }
     ui.add_space(6.0);
     if ui::plain(ui, Some("reveal"), &tr("Show in Explorer"), core).clicked() { util::reveal(&p.path); }
+}
+
+/// Open the borderless viewer at ~78% of the monitor, centred.
+fn center_window(ctx: &egui::Context) {
+    let m = ctx.input(|i| i.viewport().monitor_size).unwrap_or(Vec2::new(1600.0, 900.0));
+    let size = Vec2::new((m.x * 0.78).max(640.0), (m.y * 0.78).max(420.0)).min(m);
+    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(((m.x - size.x) / 2.0).max(0.0), ((m.y - size.y) / 2.0).max(0.0))));
+}
+
+/// Invisible resize handles along the edges and corners of a borderless window.
+fn window_grips(ui: &mut egui::Ui, area: Rect) {
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    let g = 6.0;
+    let (l, r, t, b) = (area.left(), area.right(), area.top(), area.bottom());
+    let spots = [
+        (Rect::from_min_max(Pos2::new(l + g, t), Pos2::new(r - g, t + g)), D::North, C::ResizeVertical),
+        (Rect::from_min_max(Pos2::new(l + g, b - g), Pos2::new(r - g, b)), D::South, C::ResizeVertical),
+        (Rect::from_min_max(Pos2::new(l, t + g), Pos2::new(l + g, b - g)), D::West, C::ResizeHorizontal),
+        (Rect::from_min_max(Pos2::new(r - g, t + g), Pos2::new(r, b - g)), D::East, C::ResizeHorizontal),
+        (Rect::from_min_max(Pos2::new(l, t), Pos2::new(l + g, t + g)), D::NorthWest, C::ResizeNwSe),
+        (Rect::from_min_max(Pos2::new(r - g, t), Pos2::new(r, t + g)), D::NorthEast, C::ResizeNeSw),
+        (Rect::from_min_max(Pos2::new(l, b - g), Pos2::new(l + g, b)), D::SouthWest, C::ResizeNeSw),
+        (Rect::from_min_max(Pos2::new(r - g, b - g), Pos2::new(r, b)), D::SouthEast, C::ResizeNwSe),
+    ];
+    for (i, (rect, dir, cur)) in spots.into_iter().enumerate() {
+        let resp = ui.interact(rect, egui::Id::new(("grip", i)), Sense::drag());
+        if resp.hovered() || resp.dragged() { ui.ctx().set_cursor_icon(cur); }
+        if resp.drag_started() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::BeginResize(dir)); }
+    }
 }

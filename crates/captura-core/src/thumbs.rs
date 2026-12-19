@@ -9,7 +9,7 @@ use std::path::Path;
 /// Must match `ThumbInfo::g` of thumbnails already on disk.
 pub const THUMB_GEN: i64 = 2;
 pub const THUMB_H: u32 = 600;
-const THUMB_MAX_W: u32 = 1800;
+pub const THUMB_MAX_W: u32 = 1800;
 const WORK_MAX: u32 = 2400;
 const THUMB_QUALITY: u8 = 86;
 

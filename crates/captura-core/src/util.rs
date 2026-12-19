@@ -93,7 +93,7 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 /// Data folder: `CAPTURA_DATA`, else `%APPDATA%\Captura`; copies a library left by the earlier "Lumen" app.
 pub fn default_data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CAPTURA_DATA") { return PathBuf::from(d); }
-    let base = dirs::data_dir().unwrap_or_default();
+    let base = dirs_next::data_dir().unwrap_or_default();
     let dir = base.join("Captura");
     let old = base.join("Lumen");
     if !dir.join("library.json").exists() && old.join("library.json").exists() {

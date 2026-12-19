@@ -4,6 +4,7 @@ pub mod capture;
 pub mod i18n;
 pub mod library;
 pub mod meta;
+pub mod pipeline;
 pub mod model;
 pub mod thumbs;
 pub mod util;

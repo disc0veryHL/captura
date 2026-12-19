@@ -48,15 +48,15 @@ impl Library {
         let lib_file = data_dir.join("library.json");
         let mut lib: LibraryFile = fs::read_to_string(&lib_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         if !lib_file.exists() || lib.version != 1 || (lib.folders.is_empty() && lib.photos.is_empty() && lib.settings.is_empty()) {
-            let pics = dirs::picture_dir().filter(|p| p.exists());
-            let base = pics.clone().or_else(dirs::home_dir).unwrap_or_default();
+            let pics = dirs_next::picture_dir().filter(|p| p.exists());
+            let base = pics.clone().or_else(dirs_next::home_dir).unwrap_or_default();
             lib = LibraryFile { folders: pics.map(|p| vec![p.to_string_lossy().to_string()]).unwrap_or_default(), ..Default::default() };
             lib.settings.insert("exportDir".into(), json!(base.join("Captura Exports").to_string_lossy()));
         }
         let (tx, rx) = channel::<()>();
         let me = Arc::new(Library {
             inner: Mutex::new(Inner { lib, temp: Default::default() }), scan: Mutex::new(ScanStatus::default()),
-            scanned_once: Mutex::new(false), lib_file, thumb_dir, saver: Mutex::new(tx), renderer: RwLock::new(None),
+            scanned_once: Mutex::new(false), lib_file, thumb_dir, saver: Mutex::new(tx), renderer: RwLock::new(Some(Arc::new(|img, e| crate::pipeline::render_thumb(img, e, thumbs::THUMB_H, thumbs::THUMB_MAX_W)))),
         });
         // debounced saver; ends when the library is dropped
         let weak: Weak<Library> = Arc::downgrade(&me);
@@ -79,7 +79,7 @@ impl Library {
         if fs::write(&tmp, text).is_ok() { let _ = fs::rename(&tmp, &self.lib_file); }
     }
 
-    /// Plug in the edit pipeline (needed to render thumbnails of edited photos).
+    /// Replace the edit renderer used for thumbnails of edited photos (defaults to `pipeline`).
     pub fn set_edit_renderer(&self, r: Arc<EditRenderer>) { *self.renderer.write().unwrap() = Some(r); }
 
     // ---------- records ----------
@@ -506,8 +506,6 @@ mod tests {
         assert!(out[0].star && out[0].tags == ["trip"] && out[0].thumb.is_some());
         let out = lib.patch_photos(&[wide.id.clone()], &PhotoPatch { edits: Some(json!({ "rot": 1 })), ..Default::default() });
         assert!(out[0].thumb.is_none() && out[0].edits_v == 1);
-        assert!(lib.make_thumb(&wide.id).is_err(), "edits need the renderer");
-        lib.set_edit_renderer(Arc::new(|img, _| image::imageops::rotate90(&img)));
         lib.make_thumb(&wide.id).unwrap();
         assert_eq!(image::open(lib.thumb_path(&wide.id)).unwrap().height(), 600); // rotated: now 1:2
 

@@ -118,6 +118,18 @@ impl Viewer {
             let resp = ui.interact(area, egui::Id::new("canvas"), Sense::click_and_drag());
             self.canvas(ui, core, &p, area, &resp);
             if bar_visible { close = self.chrome(ui, core, &p, area); }
+            // thin frame so the borderless window stays visible; a close button appears when the pointer is near the top-right corner
+            ui.painter().rect_stroke(area.shrink(0.5), 0, Stroke::new(1.0, Color32::from_white_alpha(46)), egui::StrokeKind::Inside);
+            if !bar_visible {
+                let corner = Rect::from_min_size(Pos2::new(area.right() - 56.0, area.top() + 8.0), Vec2::splat(40.0));
+                if ui.input(|i| i.pointer.hover_pos()).map(|q| Rect::from_min_max(Pos2::new(area.right() - 120.0, area.top()), Pos2::new(area.right(), area.top() + 90.0)).contains(q)).unwrap_or(false) {
+                    let r = ui.interact(corner, egui::Id::new("corner-x"), Sense::click());
+                    ui.painter().circle_filled(corner.center(), 16.0, Color32::from_black_alpha(if r.hovered() { 200 } else { 130 }));
+                    ui.painter().text(corner.center(), Align2::CENTER_CENTER, "✕", FontId::proportional(15.0), Color32::WHITE);
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if r.clicked() { close = true; }
+                }
+            }
         });
         ui::paint_toasts(ctx, core);
         if self.confirm_delete { self.delete_dialog(ctx, core, &p); }

@@ -265,12 +265,26 @@ impl Viewer {
                 let r = Rect::from_center_size(Pos2::new(cx + d as f32 * (h * 1.15), y + h / 2.0), Vec2::new(w, h * if d == 0 { 1.0 } else { 0.86 }));
                 if r.right() < area.left() || r.left() > area.right() { continue; }
                 let resp = ui.interact(r, egui::Id::new(("film", i)), Sense::click());
-                ui.painter().rect_filled(r, 4, pal.tile);
+                let three_d = core.s_str("filmstrip").unwrap_or("3d") == "3d" && d != 0;
+                // 3D look: the side far from the centre is shorter, like a card turned away
+                let far = (0.07 * d.abs().min(4) as f32).min(0.3);
+                if !three_d { ui.painter().rect_filled(r, 4, pal.tile); }
                 if let Some((id, sz)) = core.imgs.thumb(&ph).map(|t| (t.id(), t.size_vec2())) {
                     let (ta, ra) = (sz.x / sz.y, r.width() / r.height());
                     let uv = if ta > ra { let k = ra / ta; Rect::from_min_max(Pos2::new(0.5 - k / 2.0, 0.0), Pos2::new(0.5 + k / 2.0, 1.0)) } else { let k = ta / ra; Rect::from_min_max(Pos2::new(0.0, 0.5 - k / 2.0), Pos2::new(1.0, 0.5 + k / 2.0)) };
                     let tint = if d == 0 { Color32::WHITE } else { Color32::from_gray(170) };
-                    ui.painter().add(egui::epaint::RectShape::filled(r, 4, tint).with_texture(id, uv));
+                    if three_d {
+                        
+                        let (l, rt) = if d < 0 { (r.height() * far, 0.0) } else { (0.0, r.height() * far) };
+                        let mut m = egui::Mesh::with_texture(id);
+                        let dim = Color32::from_gray(150);
+                        let pts = [(Pos2::new(r.left(), r.top() + l), uv.left_top()), (Pos2::new(r.right(), r.top() + rt), uv.right_top()), (Pos2::new(r.right(), r.bottom() - rt), uv.right_bottom()), (Pos2::new(r.left(), r.bottom() - l), uv.left_bottom())];
+                        for (p, t) in pts { m.vertices.push(egui::epaint::Vertex { pos: p, uv: t, color: dim }); }
+                        m.indices.extend([0, 1, 2, 0, 2, 3]);
+                        ui.painter().add(egui::Shape::mesh(m));
+                    } else {
+                        ui.painter().add(egui::epaint::RectShape::filled(r, 4, tint).with_texture(id, uv));
+                    }
                 }
                 if d == 0 { ui.painter().rect_stroke(r.expand(1.0), 4, Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside); }
                 if resp.clicked() { self.go(i); }

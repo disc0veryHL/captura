@@ -11,8 +11,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec
 #[derive(Default)]
 pub struct ViewsState {
     dups: Option<(u64, Vec<Vec<String>>)>,
-    pan: Vec2,
-    zoom: f32,
+    map: crate::map::MapState,
 }
 
 fn date_of(p: &Photo) -> chrono::DateTime<chrono::Local> {
@@ -191,36 +190,5 @@ pub fn duplicates(ui: &mut egui::Ui, core: &mut Core, st: &mut ViewsState) {
     });
 }
 
-/// Places: photos with GPS drawn as dots on a plain world grid.
-/// shortcut: no map tiles (needs a tile provider and network); swap for `walkers` when the map is wanted.
-pub fn map(ui: &mut egui::Ui, core: &mut Core, st: &mut ViewsState, list: &[usize]) {
-    if st.zoom == 0.0 { st.zoom = 1.0; }
-    let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-    let pal = core.pal;
-    ui.painter().rect_filled(rect, 12, pal.bg2);
-    if resp.dragged() { st.pan += resp.drag_delta(); }
-    if resp.hovered() { let s = ui.input(|i| i.smooth_scroll_delta.y); if s != 0.0 { st.zoom = (st.zoom * (1.0 + s * 0.002)).clamp(1.0, 40.0); } }
-    let base = rect.width().min(rect.height() * 2.0);
-    let (w, h) = (base * st.zoom, base * st.zoom / 2.0);
-    let origin = rect.center() + st.pan - Vec2::new(w / 2.0, h / 2.0);
-    let to = |lat: f64, lon: f64| Pos2::new(origin.x + ((lon + 180.0) / 360.0) as f32 * w, origin.y + ((90.0 - lat) / 180.0) as f32 * h);
-    let p = ui.painter().with_clip_rect(rect);
-    for k in 0..=12 { let x = origin.x + w * k as f32 / 12.0; p.line_segment([Pos2::new(x, origin.y), Pos2::new(x, origin.y + h)], Stroke::new(1.0, pal.line)); }
-    for k in 0..=6 { let y = origin.y + h * k as f32 / 6.0; p.line_segment([Pos2::new(origin.x, y), Pos2::new(origin.x + w, y)], Stroke::new(1.0, pal.line)); }
-    let mut hit: Option<usize> = None;
-    let ptr = resp.hover_pos();
-    for i in list {
-        let ph = &core.photos[*i];
-        let Some(g) = &ph.gps else { continue };
-        let pt = to(g.lat, g.lon);
-        if !rect.contains(pt) { continue; }
-        p.circle(pt, 5.0, pal.accent.linear_multiply(0.85), Stroke::new(1.5, Color32::WHITE));
-        if ptr.map(|q| q.distance(pt) < 8.0).unwrap_or(false) { hit = Some(*i); }
-    }
-    if let Some(i) = hit {
-        let ph = core.photos[i].clone();
-        egui::show_tooltip_at_pointer(ui.ctx(), ui.layer_id(), egui::Id::new("maptip"), |ui| { ui.label(&ph.name); });
-        if resp.clicked() { core.cmds.push(crate::core::Cmd::OpenViewer { list: list.iter().map(|i| core.photos[*i].clone()).collect(), index: list.iter().position(|x| *x == i).unwrap_or(0), edit: false, standalone: false, folder: String::new(), in_library: true }); }
-    }
-    p.text(rect.left_top() + Vec2::new(12.0, 10.0), Align2::LEFT_TOP, tr("Drag to pan, scroll to zoom. Map tiles are not available yet."), FontId::proportional(12.0), pal.text3);
-}
+/// Places: photos with a location on an OpenStreetMap map (see `map.rs`).
+pub fn map(ui: &mut egui::Ui, core: &mut Core, st: &mut ViewsState, list: &[usize]) { crate::map::show(ui, core, &mut st.map, list); }

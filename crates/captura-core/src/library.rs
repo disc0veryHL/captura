@@ -20,7 +20,7 @@ const SKIP_DIRS: &[&str] = &["windows", "winnt", "temp", "tmp", "program files",
     "node_modules", "$recycle.bin", "system volume information", "originals", ".picasaoriginals"];
 pub const SETTINGS_KEYS: &[&str] = &["exportDir", "theme", "accent", "thumbSize", "slideSeconds", "wheelZoom", "autoHideBar",
     "thumbShape", "thumbRadius", "gridGap", "showBadges", "viewerFullscreen", "viewerOpacity", "filmstrip",
-    "screenshotDir", "afterCapture", "hotkeys", "captureCursor", "trayOnClose", "startWithWindows", "keymap", "language"];
+    "screenshotDir", "afterCapture", "hotkeys", "captureCursor", "trayOnClose", "startWithWindows", "keymap", "language", "mapTiles"];
 
 struct Inner {
     lib: LibraryFile,

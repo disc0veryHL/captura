@@ -14,6 +14,7 @@ mod i18n;
 mod key_data;
 mod keys;
 mod library_ui;
+mod map;
 mod settings_ui;
 mod views;
 mod pin;

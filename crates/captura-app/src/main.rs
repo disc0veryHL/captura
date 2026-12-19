@@ -1,6 +1,7 @@
 // Captura: native photo library, Picasa-style viewer and screenshot tool (egui + wgpu).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod annot;
 mod app;
 mod clip;
 mod core;

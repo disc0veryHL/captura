@@ -7,6 +7,7 @@ import { isKey, comboOf, ACTIONS, SCOPES, keysFor, defaultKeys, prettyCombo, con
 import { t, LANGS, uiLocale } from './i18n.js';
 import { startSlideshow, exportDialog, collageDialog, renderMap, renderDuplicates } from './tools.js';
 import { isIdentity } from './pipeline.js';
+import { checkForUpdate, openPage } from './update.js';
 
 const MONTH = new Intl.DateTimeFormat(uiLocale(), { month: 'long', year: 'numeric' });
 
@@ -559,7 +560,7 @@ export function settingsDialog(section = 'appearance') {
   const body = h('div', { class: 'settings' });
   const nav = h('div', { class: 'settings-nav' });
   const pane = h('div', {});
-  const sections = [['appearance', 'sun', t('Appearance')], ['viewer', 'photos', t('Photo viewer')], ['capture', 'camera', t('Screenshots')], ['library', 'folder', t('Library')], ['keys', 'keyboard', t('Shortcuts')]];
+  const sections = [['appearance', 'sun', t('Appearance')], ['viewer', 'photos', t('Photo viewer')], ['capture', 'camera', t('Screenshots')], ['library', 'folder', t('Library')], ['keys', 'keyboard', t('Shortcuts')], ['updates', 'refresh', t('Updates')]];
   const row = (title, sub, control, stack = false) => h('div', { class: 'set-row' + (stack ? ' stack' : '') }, h('div', { class: 'lbl' }, h('b', {}, title), sub ? h('span', {}, sub) : null), control);
   const seg = (key, items, def) => {
     const el = h('div', { class: 'seg' });
@@ -720,6 +721,27 @@ export function settingsDialog(section = 'appearance') {
     keys() {
       pane.append(shortcutsTable());
     },
+    async updates() {
+      const nat = window.lumenNative;
+      if (!nat) { pane.append(h('p', { class: 'section-sub' }, t('Updates are available in the Captura app.'))); return; }
+      const status = h('span', { class: 'section-sub' });
+      const act = h('span', {});
+      const check = async () => {
+        status.textContent = t('Checking…'); act.innerHTML = '';
+        try {
+          const u = await checkForUpdate(s().betaUpdates === true);
+          if (!u) { status.textContent = t('You have the latest version'); return; }
+          status.textContent = t('Update available:') + ' ' + u.tag;
+          act.append(h('button', { class: 'btn', html: icon('export') + t('Download'), onclick: () => openPage(u.url) }));
+        } catch (e) { status.textContent = t('Could not check for updates.') + ' ' + e.message; }
+      };
+      pane.append(
+        h('p', { style: { fontSize: '15px' } }, 'Captura ' + await nat.win('app-version')),
+        row(t('Check for updates on start'), t('Asks github.com which versions exist; nothing is sent about your photos'), sw('autoUpdate', true)),
+        row(t('Install beta versions'), t('Include pre-releases: newer features, less tested'), sw('betaUpdates', false)),
+        h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', marginTop: '10px' } },
+          h('button', { class: 'btn primary', html: icon('refresh') + t('Check for updates'), onclick: check }), status, act));
+    },
   };
   function open(id) {
     section = id;
@@ -867,4 +889,8 @@ onChange((what) => {
   $('#zoom').value = z; applyZoom(z);
   queueMissingThumbs();
   if (state.scan.running) pollScan();
+  // quiet update check; only speaks up when something newer exists
+  if (window.lumenNative && state.settings.autoUpdate !== false) {
+    checkForUpdate(state.settings.betaUpdates === true).then((u) => u && toast(t('Update available:') + ' ' + u.tag, { label: t('Download'), run: () => openPage(u.url) })).catch(() => {});
+  }
 })();

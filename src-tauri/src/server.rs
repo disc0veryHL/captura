@@ -21,7 +21,7 @@ const SKIP_DIRS: &[&str] = &["windows", "winnt", "temp", "tmp", "program files",
 const THUMB_GEN: i64 = 2;
 const SETTINGS_KEYS: &[&str] = &["exportDir", "theme", "accent", "thumbSize", "slideSeconds", "wheelZoom", "autoHideBar",
     "thumbShape", "thumbRadius", "gridGap", "showBadges", "viewerFullscreen", "viewerOpacity", "filmstrip",
-    "screenshotDir", "afterCapture", "hotkeys", "captureCursor", "trayOnClose", "startWithWindows", "keymap", "language"];
+    "screenshotDir", "afterCapture", "hotkeys", "captureCursor", "trayOnClose", "startWithWindows", "keymap", "language", "betaUpdates", "autoUpdate"];
 
 pub fn is_image(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).map(|e| IMAGE_EXT.contains(&e.to_ascii_lowercase().as_str())).unwrap_or(false)

@@ -398,6 +398,14 @@ async fn lumen_win(app: AppHandle, window: WebviewWindow, action: String, arg: O
         "editor" => { if let Some(id) = arg.as_str() { open_editor(&app, id); } json!(true) }
         "refresh-library" => { let _ = app.emit_to("main", "lumen:library-changed", ()); json!(true) }
         "hotkeys" => { let v = register_hotkeys(&app); refresh_tray(&app); v }
+        "app-version" => json!(env!("CARGO_PKG_VERSION")),
+        // release pages of this project only; the page checks too, this is the trust boundary
+        "open-url" => {
+            if let Some(u) = arg.as_str().filter(|u| u.starts_with("https://github.com/disc0veryHL/captura/")) {
+                let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u]).spawn();
+            }
+            json!(true)
+        }
         "hotkeys-off" => { let _ = app.global_shortcut().unregister_all(); json!(true) }
         "hotkey-status" => {
             let defaults: serde_json::Map<String, Value> = DEFAULT_HOTKEYS.iter().map(|(m, a)| (m.to_string(), json!(a))).collect();

@@ -495,5 +495,16 @@
  "The file is moved to the Recycle Bin. You can restore it from there.": "Le fichier est déplacé vers la Corbeille. Vous pouvez l’y restaurer.",
  "Type the text": "Saisissez le texte",
  "Viewer": "Visionneuse",
- "{n} similar photos": "{n} photos similaires"
+ "{n} similar photos": "{n} photos similaires",
+ "Updates": "Mises à jour",
+ "Check for updates on start": "Rechercher les mises à jour au démarrage",
+ "Asks github.com which versions exist; nothing is sent about your photos": "Demande à github.com quelles versions existent ; rien n'est envoyé sur vos photos",
+ "Install beta versions": "Installer les versions bêta",
+ "Include pre-releases: newer features, less tested": "Inclut les préversions : plus récentes, moins testées",
+ "Check for updates": "Rechercher les mises à jour",
+ "Checking…": "Vérification…",
+ "You have the latest version": "Vous avez la dernière version",
+ "Could not check for updates.": "Impossible de rechercher les mises à jour.",
+ "Update available:": "Mise à jour disponible :",
+ "Download": "Télécharger"
 }

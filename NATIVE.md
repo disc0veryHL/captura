@@ -13,6 +13,21 @@ cargo test --workspace
 `CAPTURA_DATA=<folder>` points the app at another data folder (use it to test; the old and new
 apps share `%APPDATA%\Captura`, so do not run both at once).
 
+## Installer
+
+NSIS script `build/installer.nsi` (per-user, installs into `%LOCALAPPDATA%\Captura`, replaces the Tauri version in place):
+
+```powershell
+cargo build --release -p captura
+makensis -DVERSION=2.1.0-beta.1 "-DEXE=C:\cap-target\release\captura.exe" build\installer.nsi
+```
+
+The installer is not code-signed, so Windows SmartScreen may warn on first run.
+
+## Updates
+
+Settings → Updates asks the GitHub releases API for newer versions (on start and on demand) and opens the release page. "Install beta versions" also counts pre-releases. Nothing is downloaded or installed by the app itself.
+
 ## Layout
 
 - `crates/captura-core`: library.json, scan, EXIF, thumbnails, edit pipeline, screen capture. No UI.

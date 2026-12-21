@@ -495,5 +495,16 @@
  "The file is moved to the Recycle Bin. You can restore it from there.": "文件将移到回收站，可从那里恢复。",
  "Type the text": "输入文字",
  "Viewer": "查看器",
- "{n} similar photos": "{n} 张相似照片"
+ "{n} similar photos": "{n} 张相似照片",
+ "Updates": "更新",
+ "Check for updates on start": "启动时检查更新",
+ "Asks github.com which versions exist; nothing is sent about your photos": "向 github.com 查询有哪些版本；不会发送任何照片信息",
+ "Install beta versions": "安装测试版",
+ "Include pre-releases: newer features, less tested": "包含预发布版本：功能更新，测试较少",
+ "Check for updates": "检查更新",
+ "Checking…": "正在检查…",
+ "You have the latest version": "已是最新版本",
+ "Could not check for updates.": "无法检查更新。",
+ "Update available:": "有可用更新：",
+ "Download": "下载"
 }

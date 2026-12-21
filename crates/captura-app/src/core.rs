@@ -45,6 +45,7 @@ pub enum Msg {
     LibraryChanged,
     FolderPicked(Purpose, Option<std::path::PathBuf>),
     Toast(String),
+    Update(crate::update::State, bool),
 }
 
 pub struct Toast { pub text: String, pub action: Option<(String, Box<dyn Fn(&mut Core)>)>, pub until: Instant }
@@ -73,6 +74,7 @@ pub struct Core {
     pub gen: u64,
     /// GPU photo-preview pipeline; `None` when the backend is not wgpu or setup failed.
     pub gpu: Option<crate::gpu::Gpu>,
+    pub update: crate::update::State,
     regenerated: std::collections::HashSet<String>,
 }
 
@@ -85,7 +87,7 @@ impl Core {
         let mut c = Core {
             ctx, lib, imgs, thumbq, pal: Palette::new(true, None), settings: Extra::new(), keymap: Keymap::default(), photos: vec![], albums: vec![],
             folders: vec![], scan: ScanStatus::default(), by_id: HashMap::new(), toasts: vec![], edit_clipboard: None, cmds: vec![], tx,
-            hotkey_status: HashMap::new(), picked: vec![], last_scan_version: 0, gen: 0, gpu: None, regenerated: Default::default(),
+            hotkey_status: HashMap::new(), picked: vec![], last_scan_version: 0, gen: 0, gpu: None, update: crate::update::State::Idle, regenerated: Default::default(),
         };
         c.reload();
         c.refresh_palette();
@@ -183,6 +185,14 @@ impl Core {
             if let Some(i) = self.by_id.get(&p.id).copied() { self.photos[i] = p.clone(); self.gen += 1; }
             if patch.edits.is_some() { self.thumbq.enqueue(&p.id, true); }
         }
+    }
+
+    /// Ask GitHub for newer releases in the background; `manual` also reports "up to date" and errors.
+    pub fn check_updates(&mut self, manual: bool) {
+        if self.update == crate::update::State::Checking { return; }
+        self.update = crate::update::State::Checking;
+        let (tx, ctx, beta) = (self.tx.clone(), self.ctx.clone(), self.s_bool("betaUpdates", false));
+        std::thread::spawn(move || { let _ = tx.send(Msg::Update(crate::update::check(beta), manual)); ctx.request_repaint(); });
     }
 
     pub fn toast(&mut self, text: impl Into<String>) { self.toast_action(text, None); }

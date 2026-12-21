@@ -59,6 +59,7 @@ impl Host {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::ipc::listen(data_dir.clone(), crate::ipc::forward(tx.clone(), ctx.clone()));
         core.queue_missing_thumbs();
+        if core.s_bool("autoUpdate", true) { core.check_updates(false); }
 
         // tray + hotkey events arrive on their own threads
         {
@@ -263,6 +264,13 @@ impl Host {
                 Msg::LibraryChanged => { self.core.reload(); self.core.queue_missing_thumbs(); }
                 Msg::FolderPicked(p, path) => self.core.picked.push((p, path)),
                 Msg::Toast(t) => self.core.toast(t),
+                Msg::Update(st, manual) => {
+                    if let crate::update::State::Available { tag, url } = &st {
+                        let url = url.clone();
+                        self.core.toast_action(format!("{} {tag}", captura_core::i18n::t("Update available:")), Some((captura_core::i18n::t("Download").to_string(), Box::new(move |_| crate::update::open_page(&url)))));
+                    } else if manual { if let crate::update::State::Failed(e) = &st { self.core.toast(format!("{}\n{e}", captura_core::i18n::t("Could not check for updates."))); } }
+                    self.core.update = st;
+                }
             }
         }
     }

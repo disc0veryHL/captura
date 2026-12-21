@@ -495,5 +495,16 @@
  "The file is moved to the Recycle Bin. You can restore it from there.": "Файл будет перемещён в корзину. Его можно восстановить оттуда.",
  "Type the text": "Введите текст",
  "Viewer": "Просмотр",
- "{n} similar photos": "Похожих фото: {n}"
+ "{n} similar photos": "Похожих фото: {n}",
+ "Updates": "Обновления",
+ "Check for updates on start": "Проверять обновления при запуске",
+ "Asks github.com which versions exist; nothing is sent about your photos": "Спрашивает github.com, какие версии есть; о ваших фото ничего не отправляется",
+ "Install beta versions": "Устанавливать бета-версии",
+ "Include pre-releases: newer features, less tested": "Включая пре-релизы: новее, но менее проверены",
+ "Check for updates": "Проверить обновления",
+ "Checking…": "Проверка…",
+ "You have the latest version": "У вас последняя версия",
+ "Could not check for updates.": "Не удалось проверить обновления.",
+ "Update available:": "Доступно обновление:",
+ "Download": "Скачать"
 }

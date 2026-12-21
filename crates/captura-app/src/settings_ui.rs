@@ -35,7 +35,7 @@ fn sw_row(ui: &mut egui::Ui, core: &mut Core, title: &str, sub: Option<&str>, ke
 
 /// Returns false when the dialog was closed. `section` is the open tab.
 pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, section: &mut &'static str) -> bool {
-    let sections: [(&'static str, &str, String); 5] = [("appearance", "palette", tr("Appearance")), ("viewer", "photos", tr("Viewer")), ("library", "folder", tr("Library")), ("capture", "camera", tr("Screenshots")), ("keys", "keyboard", tr("Shortcuts"))];
+    let sections: [(&'static str, &str, String); 6] = [("appearance", "palette", tr("Appearance")), ("viewer", "photos", tr("Viewer")), ("library", "folder", tr("Library")), ("capture", "camera", tr("Screenshots")), ("keys", "keyboard", tr("Shortcuts")), ("updates", "refresh", tr("Updates"))];
     let mut sec = *section;
     let open = ui::modal(ctx, core.pal, &tr("Settings"), 860.0, |ui| {
         ui.horizontal_top(|ui| {
@@ -58,6 +58,7 @@ pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, sectio
                     "viewer" => viewer(ui, core),
                     "library" => library(ui, core),
                     "capture" => capture(ui, core, st),
+                    "updates" => updates(ui, core),
                     _ => shortcuts(ui, core, st),
                 });
             });
@@ -265,4 +266,27 @@ fn shortcuts(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
     ui.add_space(10.0);
     ui.label(egui::RichText::new(tr("Esc always closes or cancels. Global screenshot hotkeys are set in the Screenshots tab.")).size(12.0).color(pal.text3));
     let _ = Pos2::ZERO;
+}
+
+fn updates(ui: &mut egui::Ui, core: &mut Core) {
+    use crate::update::State;
+    let pal = core.pal;
+    ui.label(egui::RichText::new(format!("Captura {}", env!("CARGO_PKG_VERSION"))).size(15.0));
+    ui.add_space(8.0);
+    sw_row(ui, core, &tr("Check for updates on start"), Some(&tr("Asks github.com which versions exist; nothing is sent about your photos")), "autoUpdate", true);
+    sw_row(ui, core, &tr("Install beta versions"), Some(&tr("Include pre-releases: newer features, less tested")), "betaUpdates", false);
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui::primary(ui, Some("refresh"), &tr("Check for updates"), core).clicked() { core.check_updates(true); }
+        match core.update.clone() {
+            State::Idle => {}
+            State::Checking => { ui.label(egui::RichText::new(tr("Checking…")).color(pal.text2)); }
+            State::UpToDate => { ui.label(egui::RichText::new(tr("You have the latest version")).color(pal.text2)); }
+            State::Failed(e) => { ui.label(egui::RichText::new(format!("{}: {e}", tr("Could not check for updates."))).color(pal.text2)); }
+            State::Available { tag, url } => {
+                ui.label(egui::RichText::new(format!("{} {tag}", tr("Update available:"))).color(pal.text));
+                if ui::plain(ui, Some("export"), &tr("Download"), core).clicked() { crate::update::open_page(&url); }
+            }
+        }
+    });
 }

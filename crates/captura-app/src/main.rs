@@ -24,6 +24,7 @@ mod shot;
 mod theme;
 mod tools;
 mod ui;
+mod update;
 mod viewer;
 
 use eframe::egui;

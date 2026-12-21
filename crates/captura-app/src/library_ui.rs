@@ -219,7 +219,8 @@ impl LibraryUi {
 
     // ---------- sidebar ----------
     fn nav_item(&mut self, ui: &mut egui::Ui, core: &mut Core, ic: &str, label: &str, count: Option<usize>, active: bool, sub: bool, drop_target: bool) -> (egui::Response, Option<Vec<String>>) {
-        let h = 34.3;
+        // `.nav-item`: 7 px padding around a 14 px / 1.45 line; `.sub` rows use 13 px
+        let h = if sub { 32.9 } else { 34.3 };
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
         let pal = core.pal;
         let payload = if drop_target { resp.dnd_hover_payload::<Vec<String>>() } else { None };
@@ -264,7 +265,7 @@ impl LibraryUi {
             ui.label(egui::RichText::new("Captura").font(crate::theme::semi(19.0)));
         });
         ui.add_space(8.0);
-        let bottom = if core.scan.running || core.thumbq.progress().is_some() { 64.0 } else { 90.0 };
+        let bottom = if core.scan.running || core.thumbq.progress().is_some() { 64.0 } else { 85.0 };
         let h = ui.available_height() - bottom;
         egui::ScrollArea::vertical().max_height(h).auto_shrink(false).show(ui, |ui| egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
             ui.add_space(16.0);
@@ -286,7 +287,8 @@ impl LibraryUi {
             ui.add_space(14.0);
             if self.nav_head(ui, core, &tr("Albums"), &[("plus", tr("New album"))]) == Some(0) { self.new_album_prompt(vec![]); }
             if core.albums.is_empty() {
-                egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 6 }).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 8, bottom: 4 }).show(ui, |ui| {
+                    // egui sits text ~2 px higher in its line box than Chromium does
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.label(egui::RichText::new(tr("Drag photos here or press + to create an album.")).size(12.5).line_height(Some(18.0)).color(pal.text3));
                 });
@@ -332,10 +334,11 @@ impl LibraryUi {
             for p in &core.photos { let e = by_folder.entry(p.folder.clone()).or_insert((p.root.clone(), 0, 0.0)); e.1 += 1; e.2 = e.2.max(p.ts); }
             for root in core.folders.clone() {
                 // `.nav-root`: 12 px path, ellipsis at the start, the remove button only shows on hover
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
-                let text_r = Rect::from_min_max(Pos2::new(rect.left() + 10.0, rect.top() + 8.0), Pos2::new(rect.right() - 30.0, rect.bottom() - 2.0));
+                // 8 + 2 px padding around the inline 18 px close icon's line box (21.5 px); text width leaves a 6 px gap and the 22 px button
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 31.5), Sense::hover());
+                let text_r = Rect::from_min_max(Pos2::new(rect.left() + 10.0, rect.top() + 8.0), Pos2::new(rect.right() - 38.0, rect.bottom() - 2.0));
                 let shown = left_ellipsis(ui, &root, 12.0, text_r.width());
-                ui.painter().text(Pos2::new(text_r.left(), text_r.center().y), Align2::LEFT_CENTER, &shown, FontId::proportional(12.0), pal.text3);
+                ui.painter().text(Pos2::new(text_r.left(), text_r.center().y + 2.0), Align2::LEFT_CENTER, &shown, FontId::proportional(12.0), pal.text3);
                 let hover_row = ui.rect_contains_pointer(rect);
                 let br = Rect::from_center_size(Pos2::new(rect.right() - 18.0, text_r.center().y), Vec2::splat(18.0));
                 let b = ui.interact(br, egui::Id::new(("rmroot", &root)), Sense::click());
@@ -384,9 +387,11 @@ impl LibraryUi {
                 ui.label(small(trv("Preparing previews {done} / {total}", &[("done", d.to_string()), ("total", t.to_string())])));
                 bar(ui, d as f32 / t.max(1) as f32);
             } else {
-                ui.label(small(trv("{n} photos · {f} folders", &[("n", core.photos.len().to_string()), ("f", core.folders.len().to_string())])));
+                // 12 px text on a 1.45 line, 6 px gap + 2 px margin, then the 29 px `.btn.ghost.sm`
+                let (tr_, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 17.4), Sense::hover());
+                ui.painter().text(Pos2::new(tr_.left(), tr_.center().y), Align2::LEFT_CENTER, trv("{n} photos · {f} folders", &[("n", core.photos.len().to_string()), ("f", core.folders.len().to_string())]), FontId::proportional(12.0), pal.text3);
                 ui.add_space(2.0);
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), Sense::click());
                 let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
                 if hov > 0.0 { ui.painter().rect_filled(rect, 8, pal.hover().gamma_multiply(hov)); }
                 let col = pal.text2.lerp_to_gamma(pal.text, hov);
@@ -400,19 +405,22 @@ impl LibraryUi {
     /// `.nav-head`: small caps title with little icon buttons on the right; returns the clicked button.
     fn nav_head(&mut self, ui: &mut egui::Ui, core: &Core, title: &str, buttons: &[(&str, String)]) -> Option<usize> {
         let pal = core.pal;
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
+        // 4 px padding around 22 px buttons; with two buttons 2.0 wraps them into a column (the span holds block-level buttons)
+        let stacked = buttons.len() > 1;
+        let h = if stacked { 52.0 } else { 30.0 };
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
         let spaced: String = title.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
-        ui.painter().text(Pos2::new(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, spaced, crate::theme::semi(11.0), pal.text3);
+        // measured against 2.0: its head content sits 2 px lower than the box center
+        ui.painter().text(Pos2::new(rect.left() + 10.0, rect.center().y + 2.0), Align2::LEFT_CENTER, spaced, crate::theme::semi(11.0), pal.text3);
         let mut out = None;
-        let mut x = rect.right() - 10.0;
-        for (i, (ic, tip)) in buttons.iter().enumerate().rev() {
-            let br = Rect::from_min_size(Pos2::new(x - 20.0, rect.center().y - 10.0), Vec2::splat(20.0));
+        for (i, (ic, tip)) in buttons.iter().enumerate() {
+            let y = if stacked { rect.top() + 6.0 + 22.0 * i as f32 } else { rect.center().y - 9.0 };
+            let br = Rect::from_min_size(Pos2::new(rect.right() - 10.0 - 22.0, y), Vec2::splat(22.0));
             let r = ui.interact(br, egui::Id::new(("navhead", title, i)), Sense::click());
             let hov = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.12);
             if hov > 0.0 { ui.painter().rect_filled(br, 6, pal.hover().gamma_multiply(hov)); }
             icons::paint(ui.painter(), br.shrink(2.0), ic, pal.text3.lerp_to_gamma(pal.text, hov));
             if r.on_hover_text(tip.as_str()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { out = Some(i); }
-            x -= 22.0;
         }
         out
     }

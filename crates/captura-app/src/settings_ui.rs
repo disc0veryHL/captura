@@ -76,7 +76,8 @@ pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, sectio
     let mut sec = *section;
     let pal = core.pal;
     // `.modal-card` is at most 100vh - 60 px; head ~56 px, body padding 24 px
-    let max_h = (ctx.screen_rect().height() - 60.0 - 56.0 - 24.0).max(300.0);
+    // one fixed body height for every tab (about the average tab), so switching tabs never resizes the dialog
+    let max_h = (ctx.screen_rect().height() - 60.0 - 56.0 - 24.0).max(300.0).min(560.0);
     let open = ui::modal(ctx, pal, &tr("Settings"), 980.0, |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -104,8 +105,7 @@ pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, sectio
             ui.add_space(18.0);
             ui.vertical(|ui| {
                 ui.set_width(748.0);
-                egui::ScrollArea::vertical().id_salt(("settings", sec)).min_scrolled_height(max_h).max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.set_min_height(440.0);
+                egui::ScrollArea::vertical().id_salt(("settings", sec)).min_scrolled_height(max_h).max_height(max_h).auto_shrink(false).show(ui, |ui| {
                     ui.set_width(748.0 - 14.0);
                     match sec {
                         "appearance" => appearance(ui, core, st),

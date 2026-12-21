@@ -19,7 +19,7 @@ NSIS script `build/installer.nsi` (per-user, installs into `%LOCALAPPDATA%\Captu
 
 ```powershell
 cargo build --release -p captura
-makensis -DVERSION=2.1.0-beta.2 "-DEXE=C:\cap-target\release\captura.exe" build\installer.nsi
+makensis -DVERSION=2.1.0 "-DEXE=C:\cap-target\release\captura.exe" build\installer.nsi
 ```
 
 The installer is not code-signed, so Windows SmartScreen may warn on first run.

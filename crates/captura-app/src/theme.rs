@@ -66,7 +66,9 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     v.hyperlink_color = p.accent;
     v.selection.bg_fill = p.accent.linear_multiply(0.45);
     v.selection.stroke = Stroke::new(1.0, p.accent);
-    let r = CornerRadius::same(8);
+    let r = CornerRadius::same(10);
+    // `.input`: panel background, line border, accent border on focus
+    v.text_edit_bg_color = Some(p.panel);
     for (w, fill) in [(&mut v.widgets.inactive, p.panel2), (&mut v.widgets.hovered, p.line), (&mut v.widgets.active, p.line2), (&mut v.widgets.open, p.panel2)] {
         w.bg_fill = fill; w.weak_bg_fill = fill; w.corner_radius = r;
         w.bg_stroke = Stroke::new(1.0, p.line);

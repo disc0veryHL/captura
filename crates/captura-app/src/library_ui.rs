@@ -48,10 +48,10 @@ pub struct LibraryUi {
     zoom_override: Option<f32>,
 }
 
-const HEAD_H: f32 = 57.0;
-const GROUP_GAP: f32 = 15.0;
+const HEAD_H: f32 = 60.0;
+const GROUP_GAP: f32 = 9.0;
 /// space above the first group header (content padding + group margin)
-const TOP_PAD: f32 = 22.0;
+const TOP_PAD: f32 = 18.0;
 
 impl LibraryUi {
     pub fn new() -> LibraryUi {
@@ -70,6 +70,14 @@ impl LibraryUi {
         if let Some(i) = crate::app::window_icon() { builder = builder.with_icon(i); }
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("library"), builder, |ctx, _| {
             if ctx.input(|i| i.viewport().close_requested()) { keep = false; return; }
+            // egui-winit applies the inner size after creating the window maximized, which leaves a
+            // "maximized" 1440x900 window; maximize again once it exists
+            let once = egui::Id::new("library_maximized");
+            if !ctx.data(|d| d.get_temp::<bool>(once).unwrap_or(false)) {
+                ctx.data_mut(|d| d.insert_temp(once, true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
             if self.raise { self.raise = false; ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false)); ctx.send_viewport_cmd(egui::ViewportCommand::Focus); }
             self.frame(ctx, core);
         });
@@ -85,11 +93,21 @@ impl LibraryUi {
         self.refresh_list(core);
         self.handle_keys(ctx, core);
         let pal = core.pal;
-        egui::SidePanel::left("sidebar").exact_width(248.0).resizable(false)
-            .frame(egui::Frame::new().fill(pal.bg2).stroke(Stroke::new(1.0, pal.line))).show(ctx, |ui| self.sidebar(ui, core));
-        egui::TopBottomPanel::top("topbar").frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin::symmetric(22, 14)).stroke(Stroke::new(1.0, pal.line)))
-            .show(ctx, |ui| self.topbar(ui, core));
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin::symmetric(20, 0))).show(ctx, |ui| self.content(ui, core));
+        // borders like the CSS: sidebar `border-right`, topbar `border-bottom` only
+        egui::SidePanel::left("sidebar").exact_width(248.0).resizable(false).show_separator_line(false)
+            .frame(egui::Frame::new().fill(pal.bg2)).show(ctx, |ui| {
+                let r = ui.max_rect();
+                ui.painter().vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, pal.line));
+                self.sidebar(ui, core)
+            });
+        egui::TopBottomPanel::top("topbar").show_separator_line(false).frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin::symmetric(22, 14)))
+            .show(ctx, |ui| {
+                let r = ui.max_rect().expand2(Vec2::new(22.0, 14.0));
+                ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.line));
+                self.topbar(ui, core)
+            });
+        // `#content { padding: 4px 22px 120px }`; the scrollbar sits outside the right padding
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin { left: 22, right: 0, top: 0, bottom: 0 })).show(ctx, |ui| self.content(ui, core));
         self.selection_bar(ctx, core);
         self.modals(ctx, core);
         ui::paint_toasts(ctx, core);
@@ -201,7 +219,7 @@ impl LibraryUi {
 
     // ---------- sidebar ----------
     fn nav_item(&mut self, ui: &mut egui::Ui, core: &mut Core, ic: &str, label: &str, count: Option<usize>, active: bool, sub: bool, drop_target: bool) -> (egui::Response, Option<Vec<String>>) {
-        let h = 34.0;
+        let h = 34.3;
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
         let pal = core.pal;
         let payload = if drop_target { resp.dnd_hover_payload::<Vec<String>>() } else { None };
@@ -219,8 +237,10 @@ impl LibraryUi {
         let col = if active || resp.hovered() { pal.text } else { pal.text2 };
         let x0 = rect.left() + if sub { 24.0 } else { 11.0 };
         icons::paint(ui.painter(), Rect::from_min_size(Pos2::new(x0, rect.center().y - 9.0), Vec2::splat(18.0)), ic, col);
-        let tw = rect.right() - x0 - 29.0 - 10.0 - if count.is_some() { 30.0 } else { 0.0 };
-        let galley = ui.painter().layout(label.to_string(), FontId::proportional(if sub { 13.0 } else { 14.0 }), col, tw);
+        let cw = count.map(|n| ui.painter().layout_no_wrap(n.to_string(), FontId::proportional(12.0), col).size().x + 11.0).unwrap_or(0.0);
+        let tw = rect.right() - 10.0 - (x0 + 29.0) - cw;
+        let font = FontId::proportional(if sub { 13.0 } else { 14.0 });
+        let galley = ui.painter().layout_job(egui::text::LayoutJob { wrap: egui::text::TextWrapping::truncate_at_width(tw), ..egui::text::LayoutJob::simple_singleline(label.to_string(), font, col) });
         ui.painter().with_clip_rect(Rect::from_min_max(Pos2::new(x0 + 29.0, rect.top()), Pos2::new(x0 + 29.0 + tw, rect.bottom())))
             .galley(Pos2::new(x0 + 29.0, rect.center().y - galley.size().y / 2.0), galley, col);
         if let Some(n) = count { ui.painter().text(Pos2::new(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, n.to_string(), FontId::proportional(12.0), pal.text3); }
@@ -244,11 +264,11 @@ impl LibraryUi {
             ui.label(egui::RichText::new("Captura").font(crate::theme::semi(19.0)));
         });
         ui.add_space(8.0);
-        let bottom = 84.0;
+        let bottom = if core.scan.running || core.thumbq.progress().is_some() { 64.0 } else { 90.0 };
         let h = ui.available_height() - bottom;
         egui::ScrollArea::vertical().max_height(h).auto_shrink(false).show(ui, |ui| egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_space(16.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
             let all: Vec<&Photo> = core.photos.iter().filter(|p| !p.hidden).collect();
             let (n_all, n_fav, n_shot, n_gps) = (all.len(), all.iter().filter(|p| p.star).count(), all.iter().filter(|p| p.captured).count(), all.iter().filter(|p| p.gps.is_some()).count());
             let n_hidden = core.photos.len() - n_all;
@@ -264,16 +284,11 @@ impl LibraryUi {
                 if let (Some(ids), View::Favorites) = (dropped, &view) { core.patch(&ids, PhotoPatch { star: Some(true), ..Default::default() }); core.toast(trv("Added {n} to Favorites", &[("n", ids.len().to_string())])); }
             }
             ui.add_space(14.0);
-            ui.horizontal(|ui| {
-                ui.add_space(10.0);
-                ui::section_label(ui, &tr("Albums"), core);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::button(ui, "plus", 22.0, &tr("New album"), false, pal.accent).clicked() { self.new_album_prompt(vec![]); }
-                });
-            });
+            if self.nav_head(ui, core, &tr("Albums"), &[("plus", tr("New album"))]) == Some(0) { self.new_album_prompt(vec![]); }
             if core.albums.is_empty() {
                 egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 6 }).show(ui, |ui| {
-                    ui.label(egui::RichText::new(tr("Drag photos here or press + to create an album.")).size(12.5).color(pal.text3));
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(egui::RichText::new(tr("Drag photos here or press + to create an album.")).size(12.5).line_height(Some(18.0)).color(pal.text3));
                 });
             }
             let mut albums = core.albums.clone();
@@ -293,7 +308,7 @@ impl LibraryUi {
                     if menu_item(ui, core, "play", &tr("Slideshow"), None, false) { core.cmds.push(Cmd::Slideshow { list: list.clone(), index: 0 }); ui.close(); }
                     if menu_item(ui, core, "collage", &tr("Make collage"), None, false) { core.cmds.push(Cmd::Collage(list.iter().take(12).cloned().collect())); ui.close(); }
                     if menu_item(ui, core, "export", &tr("Export album…"), None, false) { core.cmds.push(Cmd::Export { photos: list.clone(), name: a.name.clone() }); ui.close(); }
-                    ui.separator();
+                    menu_sep(ui, core);
                     if menu_item(ui, core, "trash", &tr("Delete album"), None, true) {
                         self.modal = Modal::Confirm { title: trv("Delete “{name}”?", &[("name", a.name.clone())]), text: tr("The album is removed. Your photos stay where they are."), ok: tr("Delete album"), kind: ConfirmKind::DeleteAlbum(a.id.clone()) };
                         ui.close();
@@ -305,28 +320,32 @@ impl LibraryUi {
             if let Some(ids) = dropped { self.new_album_prompt(ids); }
 
             ui.add_space(14.0);
-            ui.horizontal(|ui| {
-                ui.add_space(10.0);
-                ui::section_label(ui, &tr("Folders"), core);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::button(ui, "plus", 22.0, &tr("Add folder"), false, pal.accent).clicked() { core.cmds.push(Cmd::PickFolder(Purpose::AddFolder)); }
-                    if icons::button(ui, "refresh", 22.0, &tr("Rescan folders"), false, pal.accent).clicked() { core.lib.rescan(); }
-                });
-            });
-            if core.folders.is_empty() { ui.label(egui::RichText::new(tr("No folders watched yet.")).size(12.0).color(pal.text3)); }
+            match self.nav_head(ui, core, &tr("Folders"), &[("refresh", tr("Rescan folders")), ("plus", tr("Add folder"))]) {
+                Some(0) => core.lib.rescan(),
+                Some(_) => core.cmds.push(Cmd::PickFolder(Purpose::AddFolder)),
+                None => {}
+            }
+            if core.folders.is_empty() {
+                egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 6 }).show(ui, |ui| { ui.label(egui::RichText::new(tr("No folders watched yet.")).size(12.5).color(pal.text3)); });
+            }
             let mut by_folder: std::collections::BTreeMap<String, (String, usize, f64)> = Default::default();
             for p in &core.photos { let e = by_folder.entry(p.folder.clone()).or_insert((p.root.clone(), 0, 0.0)); e.1 += 1; e.2 = e.2.max(p.ts); }
             for root in core.folders.clone() {
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    let shown = left_ellipsis(ui, &root, 12.0, ui.available_width() - 30.0);
-                    ui.label(egui::RichText::new(&shown).size(12.0).color(pal.text3)).on_hover_text(&root);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icons::button(ui, "close", 20.0, &tr("Stop watching this folder"), false, pal.accent).clicked() {
-                            self.modal = Modal::Confirm { title: tr("Stop watching folder?"), text: format!("{root}\n{}", tr("Files on disk are not touched. Albums, stars and edits for these photos are forgotten.")), ok: tr("Remove"), kind: ConfirmKind::RemoveFolder(root.clone()) };
-                        }
-                    });
-                });
+                // `.nav-root`: 12 px path, ellipsis at the start, the remove button only shows on hover
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
+                let text_r = Rect::from_min_max(Pos2::new(rect.left() + 10.0, rect.top() + 8.0), Pos2::new(rect.right() - 30.0, rect.bottom() - 2.0));
+                let shown = left_ellipsis(ui, &root, 12.0, text_r.width());
+                ui.painter().text(Pos2::new(text_r.left(), text_r.center().y), Align2::LEFT_CENTER, &shown, FontId::proportional(12.0), pal.text3);
+                let hover_row = ui.rect_contains_pointer(rect);
+                let br = Rect::from_center_size(Pos2::new(rect.right() - 18.0, text_r.center().y), Vec2::splat(18.0));
+                let b = ui.interact(br, egui::Id::new(("rmroot", &root)), Sense::click());
+                if hover_row {
+                    icons::paint(ui.painter(), br.shrink(2.0), "close", if b.hovered() { pal.text } else { pal.text3 });
+                    if b.on_hover_text(tr("Stop watching this folder")).clicked() {
+                        self.modal = Modal::Confirm { title: tr("Stop watching folder?"), text: format!("{root}\n{}", tr("Files on disk are not touched. Albums, stars and edits for these photos are forgotten.")), ok: tr("Remove"), kind: ConfirmKind::RemoveFolder(root.clone()) };
+                    }
+                }
+                resp.on_hover_text(&root);
                 let mut subs: Vec<(&String, &(String, usize, f64))> = by_folder.iter().filter(|(_, v)| v.0 == root).collect();
                 subs.sort_by(|a, b| b.1 .2.partial_cmp(&a.1 .2).unwrap_or(std::cmp::Ordering::Equal));
                 for (folder, (_, n, _)) in subs {
@@ -344,34 +363,58 @@ impl LibraryUi {
                 }
             }
         }));
-        // status line + settings button, like the old sidebar footer
-        ui.separator();
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
+        // `#scan-status`: top border, 12 px padding, status text, then the ghost "Settings" button
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, pal.line));
+        egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 18, top: 12, bottom: 12 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
             let sc = &core.scan;
+            let small = |t: String| egui::RichText::new(t).size(12.0).color(pal.text3);
+            let bar = |ui: &mut egui::Ui, f: f32| {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
+                ui.painter().rect_filled(r, 2, pal.line);
+                ui.painter().rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width() * f.clamp(0.0, 1.0), 4.0)), 2, pal.accent);
+            };
             if sc.running {
-                ui.label(egui::RichText::new(trv("Scanning… {n} photos", &[("n", sc.done.to_string())])).size(12.0).color(pal.text3));
-                ui.add(egui::Spinner::new().size(12.0));
+                ui.label(small(trv("Scanning… {n} photos", &[("n", sc.done.to_string())])));
+                let t = ui.input(|i| i.time) as f32;
+                bar(ui, 0.35 + 0.1 * (t * 3.0).sin());
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             } else if let Some((d, t)) = core.thumbq.progress() {
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(trv("Preparing previews {done} / {total}", &[("done", d.to_string()), ("total", t.to_string())])).size(12.0).color(pal.text3));
-                    ui.add(egui::ProgressBar::new(d as f32 / t.max(1) as f32).desired_height(4.0).desired_width(190.0));
-                });
+                ui.label(small(trv("Preparing previews {done} / {total}", &[("done", d.to_string()), ("total", t.to_string())])));
+                bar(ui, d as f32 / t.max(1) as f32);
             } else {
-                ui.label(egui::RichText::new(trv("{n} photos · {f} folders", &[("n", core.photos.len().to_string()), ("f", core.folders.len().to_string())])).size(12.0).color(pal.text3));
+                ui.label(small(trv("{n} photos · {f} folders", &[("n", core.photos.len().to_string()), ("f", core.folders.len().to_string())])));
+                ui.add_space(2.0);
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+                let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+                if hov > 0.0 { ui.painter().rect_filled(rect, 8, pal.hover().gamma_multiply(hov)); }
+                let col = pal.text2.lerp_to_gamma(pal.text, hov);
+                icons::paint(ui.painter(), Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.center().y - 9.0), Vec2::splat(18.0)), "gear", col);
+                ui.painter().text(Pos2::new(rect.left() + 36.0, rect.center().y), Align2::LEFT_CENTER, tr("Settings"), crate::theme::semi(13.0), col);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.modal = Modal::Settings("appearance"); }
             }
         });
-        ui.add_space(6.0);
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
-            let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-            if hov > 0.0 { ui.painter().rect_filled(rect, 8, pal.hover().gamma_multiply(hov)); }
-            let col = pal.text2.lerp_to_gamma(pal.text, hov);
-            icons::paint(ui.painter(), Rect::from_min_size(Pos2::new(rect.left() + 11.0, rect.center().y - 9.0), Vec2::splat(18.0)), "gear", col);
-            ui.painter().text(Pos2::new(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, tr("Settings"), FontId::proportional(14.0), col);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.modal = Modal::Settings("appearance"); }
-        });
+    }
+
+    /// `.nav-head`: small caps title with little icon buttons on the right; returns the clicked button.
+    fn nav_head(&mut self, ui: &mut egui::Ui, core: &Core, title: &str, buttons: &[(&str, String)]) -> Option<usize> {
+        let pal = core.pal;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
+        let spaced: String = title.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
+        ui.painter().text(Pos2::new(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, spaced, crate::theme::semi(11.0), pal.text3);
+        let mut out = None;
+        let mut x = rect.right() - 10.0;
+        for (i, (ic, tip)) in buttons.iter().enumerate().rev() {
+            let br = Rect::from_min_size(Pos2::new(x - 20.0, rect.center().y - 10.0), Vec2::splat(20.0));
+            let r = ui.interact(br, egui::Id::new(("navhead", title, i)), Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.12);
+            if hov > 0.0 { ui.painter().rect_filled(br, 6, pal.hover().gamma_multiply(hov)); }
+            icons::paint(ui.painter(), br.shrink(2.0), ic, pal.text3.lerp_to_gamma(pal.text, hov));
+            if r.on_hover_text(tip.as_str()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { out = Some(i); }
+            x -= 22.0;
+        }
+        out
     }
 
     fn new_album_prompt(&mut self, ids: Vec<String>) {
@@ -398,19 +441,26 @@ impl LibraryUi {
             _ if self.list.is_empty() => String::new(),
             _ => { let sz: u64 = self.list.iter().map(|i| core.photos[*i].size).sum(); format!("{} · {:.1} MB", trv("{n} photos", &[("n", self.list.len().to_string())]), sz as f64 / 1048576.0) }
         };
+        // `.title-wrap { min-width: 180px; max-width: 32% }`
         let tw = ui.painter().layout_no_wrap(title.clone(), crate::theme::semi(20.0), pal.text).size().x
             .max(ui.painter().layout_no_wrap(sub.clone(), FontId::proportional(12.5), pal.text3).size().x);
         let title_w = tw.clamp(180.0, (total * 0.32).max(180.0));
-        let actions_w = 480.0;
+        let sort_label = |s: Sort| tr(match s { Sort::DateDesc => "Newest first", Sort::DateAsc => "Oldest first", Sort::Name => "Name", Sort::Size => "File size" });
+        let cap_w = capture_width(ui);
+        let sel_w = ui.painter().layout_no_wrap(sort_label(self.sort), FontId::proportional(14.0), pal.text).size().x + 50.0;
+        let actions_w = cap_w + 8.0 + sel_w + 8.0 + 110.0 + 8.0 + 36.0 + 8.0 + 36.0;
         let gap = 16.0;
-        let room = (total - title_w - actions_w - 2.0 * gap).max(200.0);
+        // `.search { flex: 1; max-width: 560px; margin: 0 auto }`: centred in what is left
+        let room = (total - title_w - actions_w - 2.0 * gap).max(160.0);
         let search_w = room.min(560.0);
         ui.allocate_ui_with_layout(Vec2::new(total, 44.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.allocate_ui_with_layout(Vec2::new(title_w, 44.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(title_w);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.add(egui::Label::new(egui::RichText::new(title).font(crate::theme::semi(20.0))).truncate());
+                ui.add_space(-2.0);
+                ui.add(egui::Label::new(egui::RichText::new(title).font(crate::theme::semi(20.0)).line_height(Some(24.0))).truncate());
+                ui.add_space(1.0);
                 ui.add(egui::Label::new(egui::RichText::new(sub).size(12.5).color(pal.text3)).truncate());
             });
             ui.add_space(gap + (room - search_w) / 2.0);
@@ -426,16 +476,20 @@ impl LibraryUi {
                 let r = ui::slider_thin(ui, &mut z, 120.0, 360.0, 10.0, pal).on_hover_text(tr("Thumbnail size"));
                 if r.changed() { self.zoom_override = Some(z); }
                 if r.drag_stopped() || (r.changed() && !r.dragged()) { core.set_setting("thumbSize", json!(z)); self.zoom_override = None; }
-                let sort_label = |s: Sort| tr(match s { Sort::DateDesc => "Newest first", Sort::DateAsc => "Oldest first", Sort::Name => "Name", Sort::Size => "File size" });
-                ui.scope(|ui| {
-                    let v = ui.visuals_mut();
-                    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] { w.weak_bg_fill = pal.panel; w.bg_fill = pal.panel; w.corner_radius = CornerRadius::same(10); w.bg_stroke = Stroke::new(1.0, pal.line); }
-                    v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.text3);
-                    ui.spacing_mut().button_padding = Vec2::new(10.0, 8.0);
-                    ui.spacing_mut().interact_size.y = 34.0;
-                    egui::ComboBox::from_id_salt("sort").selected_text(sort_label(self.sort)).width(130.0).show_ui(ui, |ui| {
-                        for s in [Sort::DateDesc, Sort::DateAsc, Sort::Name, Sort::Size] { ui.selectable_value(&mut self.sort, s, sort_label(s)); }
-                    });
+                // `.select`: panel fill, 1 px line border, radius 10, chevron on the right
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(sel_w, 38.0), Sense::click());
+                let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+                ui.painter().rect_filled(rect, 10, pal.panel);
+                ui.painter().rect_stroke(rect, 10, Stroke::new(1.0, pal.line.lerp_to_gamma(pal.line2, hov)), egui::StrokeKind::Inside);
+                ui.painter().text(Pos2::new(rect.left() + 11.0, rect.center().y), Align2::LEFT_CENTER, sort_label(self.sort), FontId::proportional(14.0), pal.text);
+                let c = Pos2::new(rect.right() - 17.0, rect.center().y);
+                ui.painter().line(vec![c + Vec2::new(-4.0, -2.0), c + Vec2::new(0.0, 2.0), c + Vec2::new(4.0, -2.0)], Stroke::new(1.6, pal.text));
+                let resp = resp.on_hover_text(tr("Sort")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                egui::Popup::menu(&resp).show(|ui| {
+                    ui.set_min_width(sel_w.max(180.0));
+                    for s in [Sort::DateDesc, Sort::DateAsc, Sort::Name, Sort::Size] {
+                        if menu_item(ui, core, if self.sort == s { "check" } else { "" }, &sort_label(s), None, false) { self.sort = s; ui.close(); }
+                    }
                 });
                 self.capture_button(ui, core);
             });
@@ -443,17 +497,26 @@ impl LibraryUi {
     }
 
     fn capture_button(&mut self, ui: &mut egui::Ui, core: &mut Core) {
-        let resp = ui::primary(ui, Some("camera"), &tr("Capture"), core).on_hover_text(tr("Take a screenshot"));
+        let pal = core.pal;
+        // `.btn.primary.capture-btn`: accent fill, radius 10, 7x14 padding, 17 px icon, weight 500
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(capture_width(ui), 36.0), Sense::click());
+        let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+        let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.08);
+        let r = rect.shrink2(rect.size() * 0.01 * press);
+        ui.painter().rect_filled(r, 10, pal.accent.gamma_multiply(1.0 + 0.08 * hov));
+        icons::paint(ui.painter(), Rect::from_min_size(Pos2::new(r.left() + 15.0, r.center().y - 8.5), Vec2::splat(17.0)), "camera", pal.accent_ink);
+        ui.painter().text(Pos2::new(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, tr("Capture"), crate::theme::semi(14.0), pal.accent_ink);
+        let resp = resp.on_hover_text(tr("Take a screenshot")).on_hover_cursor(egui::CursorIcon::PointingHand);
         egui::Popup::menu(&resp).show(|ui| {
             ui.set_min_width(260.0);
             for (mode, ic, label) in [("region", "region", tr("Region")), ("window", "window", tr("Active window")), ("screen", "monitor", tr("Full screen")), ("last", "repeat", tr("Last region"))] {
                 let hk = core.hotkey_label(mode);
                 if menu_item(ui, core, ic, &label, Some(&hk), false) { core.cmds.push(Cmd::Capture { mode: match mode { "region" => "region", "window" => "window", "screen" => "screen", _ => "last" }, delay: 0 }); ui.close(); }
             }
-            ui.separator();
+            menu_sep(ui, core);
             if menu_item(ui, core, "timer", &tr("Region in 3 seconds"), None, false) { core.cmds.push(Cmd::Capture { mode: "region", delay: 3 }); ui.close(); }
             if menu_item(ui, core, "timer", &tr("Full screen in 5 seconds"), None, false) { core.cmds.push(Cmd::Capture { mode: "screen", delay: 5 }); ui.close(); }
-            ui.separator();
+            menu_sep(ui, core);
             if menu_item(ui, core, "folder", &tr("Open screenshots folder"), None, false) { util::open_folder(&crate::app::Host::screenshot_base(core)); ui.close(); }
         });
     }
@@ -461,16 +524,16 @@ impl LibraryUi {
     // ---------- content ----------
     fn content(&mut self, ui: &mut egui::Ui, core: &mut Core) {
         match self.view.clone() {
-            View::Memories => { if let Some(v) = views::memories(ui, core, &mut self.views) { self.set_view(v); } return; }
-            View::Duplicates => { views::duplicates(ui, core, &mut self.views); return; }
-            View::Map => { views::map(ui, core, &mut self.views, &self.list); return; }
+            View::Memories => { let v = egui::Frame::new().inner_margin(egui::Margin { right: 22, ..Default::default() }).show(ui, |ui| views::memories(ui, core, &mut self.views)).inner; if let Some(v) = v { self.set_view(v); } return; }
+            View::Duplicates => { egui::Frame::new().inner_margin(egui::Margin { right: 22, ..Default::default() }).show(ui, |ui| views::duplicates(ui, core, &mut self.views)); return; }
+            View::Map => { let list = self.list.clone(); egui::Frame::new().inner_margin(egui::Margin { right: 22, ..Default::default() }).show(ui, |ui| views::map(ui, core, &mut self.views, &list)); return; }
             _ => {}
         }
         if self.list.is_empty() { self.empty_state(ui, core); return; }
         let thumb_h = self.zoom_override.unwrap_or(core.s_f64("thumbSize", 200.0) as f32);
         let shape = core.s_str("thumbShape").unwrap_or("justified").to_string();
         let gap = match core.s_str("gridGap").unwrap_or("comfortable") { "compact" => 2.0, "spacious" => 12.0, _ => 4.0 };
-        let width = ui.available_width() - 4.0;
+        let width = ui.available_width() - 12.0 - 22.0;
         let key = (core.gen, (width as u32) / 4, thumb_h as u32 * 100 + gap as u32, format!("{shape}{}", self.view_key()), 0);
         if self.layout.as_ref().map(|l| l.key != key).unwrap_or(true) { self.layout = Some(self.build_layout(core, key, width, thumb_h, gap, &shape)); }
         let pal = core.pal;
@@ -673,7 +736,7 @@ impl LibraryUi {
         if !many && menu_item(ui, core, "edit", &tr("Edit"), Some("E"), false) { self.open_viewer(core, Some(&p.id), true); ui.close(); }
         if menu_item(ui, core, "star", &if all_star { tr("Unfavorite") } else { tr("Favorite") }, Some("S"), false) { core.patch(&ids, PhotoPatch { star: Some(!all_star), ..Default::default() }); ui.close(); }
         if menu_item(ui, core, "album", &tr("Add to album…"), None, false) { self.modal = Modal::AlbumPicker(ids.clone()); ui.close(); }
-        ui.separator();
+        menu_sep(ui, core);
         if menu_item(ui, core, "play", &if many { tr("Slideshow of selection") } else { tr("Slideshow from here") }, None, false) {
             if many { core.cmds.push(Cmd::Slideshow { list: ps.clone(), index: 0 }); }
             else { let list: Vec<Photo> = self.list.iter().map(|i| core.photos[*i].clone()).collect(); let index = list.iter().position(|q| q.id == p.id).unwrap_or(0); core.cmds.push(Cmd::Slideshow { list, index }); }
@@ -683,7 +746,7 @@ impl LibraryUi {
         if menu_item(ui, core, "export", &tr("Export…"), None, false) { core.cmds.push(Cmd::Export { photos: ps.clone(), name: String::new() }); ui.close(); }
         if !many && menu_item(ui, core, "reveal", &tr("Show in Explorer"), None, false) { util::reveal(&p.path); ui.close(); }
         if !many && menu_item(ui, core, "pin", &tr("Annotate in screenshot editor"), None, false) { core.cmds.push(Cmd::OpenShotEditor(p.id.clone())); ui.close(); }
-        ui.separator();
+        menu_sep(ui, core);
         let edited = p.edits.as_ref().map(|e| !Edits::from_value(e).is_identity()).unwrap_or(false);
         if !many && edited && menu_item(ui, core, "copy", &tr("Copy edits"), None, false) { core.edit_clipboard = p.edits.clone(); core.toast(tr("Edits copied")); ui.close(); }
         if core.edit_clipboard.is_some() && menu_item(ui, core, "paste", &if many { trv("Paste edits to {n}", &[("n", ids.len().to_string())]) } else { tr("Paste edits") }, None, false) { self.paste_edits(core, &ids); ui.close(); }
@@ -732,23 +795,24 @@ impl LibraryUi {
         let (all_star, all_hidden) = (ps.iter().all(|p| p.star), ps.iter().all(|p| p.hidden));
         egui::Area::new(egui::Id::new("selbar")).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, [124.0, -22.0 + 28.0 * (1.0 - shown * shown * (3.0 - 2.0 * shown))]).show(ctx, |ui| {
             ui.set_opacity(shown);
-            egui::Frame::new().fill(pal.panel).stroke(Stroke::new(1.0, pal.line2)).corner_radius(16).inner_margin(egui::Margin { left: 16, right: 8, top: 6, bottom: 6 })
+            egui::Frame::new().fill(pal.panel).stroke(Stroke::new(1.0, pal.line2)).corner_radius(16).inner_margin(egui::Margin { left: 16, right: 8, top: 6, bottom: 6 }).fill(pal.panel.gamma_multiply(0.94))
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 30, spread: 0, color: Color32::from_black_alpha(90) }).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(trv("{n} selected", &[("n", ids.len().to_string())])).strong());
-                    ui.add_space(8.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(egui::RichText::new(trv("{n} selected", &[("n", ids.len().to_string())])).font(crate::theme::semi(14.0)));
+                    ui.add_space(10.0);
                     let acc = pal.accent;
-                    if icons::button(ui, "star", 34.0, &if all_star { tr("Unfavorite") } else { tr("Favorite (S)") }, all_star, acc).clicked() { core.patch(&ids, PhotoPatch { star: Some(!all_star), ..Default::default() }); }
-                    if icons::button(ui, "album", 34.0, &tr("Add to album"), false, acc).clicked() { self.modal = Modal::AlbumPicker(ids.clone()); }
-                    if icons::button(ui, "tag", 34.0, &tr("Add tag"), false, acc).clicked() { self.modal = Modal::Prompt { title: tr("Add tag"), label: tr("Tag"), value: String::new(), kind: PromptKind::AddTag(ids.clone()) }; }
-                    ui.separator();
-                    if icons::button(ui, "play", 34.0, &tr("Slideshow"), false, acc).clicked() { core.cmds.push(Cmd::Slideshow { list: ps.clone(), index: 0 }); }
-                    if icons::button(ui, "collage", 34.0, &tr("Make collage"), false, acc).clicked() { core.cmds.push(Cmd::Collage(ps.iter().take(16).cloned().collect())); }
-                    if icons::button(ui, "export", 34.0, &tr("Export"), false, acc).clicked() { core.cmds.push(Cmd::Export { photos: ps.clone(), name: String::new() }); }
-                    if core.edit_clipboard.is_some() && icons::button(ui, "paste", 34.0, &tr("Paste edits"), false, acc).clicked() { self.paste_edits(core, &ids); }
-                    if icons::button(ui, if all_hidden { "photos" } else { "hidden" }, 34.0, &if all_hidden { tr("Unhide") } else { tr("Hide (H)") }, false, acc).clicked() { self.toggle_hidden(core, &ids, !all_hidden); }
-                    ui.separator();
-                    if icons::button(ui, "close", 34.0, &tr("Clear selection (Esc)"), false, acc).clicked() { self.sel.clear(); }
+                    if icons::button(ui, "star", 36.0, &if all_star { tr("Unfavorite") } else { tr("Favorite (S)") }, all_star, pal.star).clicked() { core.patch(&ids, PhotoPatch { star: Some(!all_star), ..Default::default() }); }
+                    if icons::button(ui, "album", 36.0, &tr("Add to album"), false, acc).clicked() { self.modal = Modal::AlbumPicker(ids.clone()); }
+                    if icons::button(ui, "tag", 36.0, &tr("Add tag"), false, acc).clicked() { self.modal = Modal::Prompt { title: tr("Add tag"), label: tr("Tag"), value: String::new(), kind: PromptKind::AddTag(ids.clone()) }; }
+                    { let (r, _) = ui.allocate_exact_size(Vec2::new(9.0, 22.0), Sense::hover()); ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, pal.line2)); }
+                    if icons::button(ui, "play", 36.0, &tr("Slideshow"), false, acc).clicked() { core.cmds.push(Cmd::Slideshow { list: ps.clone(), index: 0 }); }
+                    if icons::button(ui, "collage", 36.0, &tr("Make collage"), false, acc).clicked() { core.cmds.push(Cmd::Collage(ps.iter().take(16).cloned().collect())); }
+                    if icons::button(ui, "export", 36.0, &tr("Export"), false, acc).clicked() { core.cmds.push(Cmd::Export { photos: ps.clone(), name: String::new() }); }
+                    if core.edit_clipboard.is_some() && icons::button(ui, "paste", 36.0, &tr("Paste edits"), false, acc).clicked() { self.paste_edits(core, &ids); }
+                    if icons::button(ui, if all_hidden { "photos" } else { "hidden" }, 36.0, &if all_hidden { tr("Unhide") } else { tr("Hide (H)") }, false, acc).clicked() { self.toggle_hidden(core, &ids, !all_hidden); }
+                    { let (r, _) = ui.allocate_exact_size(Vec2::new(9.0, 22.0), Sense::hover()); ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, pal.line2)); }
+                    if icons::button(ui, "close", 36.0, &tr("Clear selection (Esc)"), false, acc).clicked() { self.sel.clear(); }
                 });
             });
         });
@@ -836,6 +900,16 @@ fn left_ellipsis(ui: &egui::Ui, s: &str, size: f32, room: f32) -> String {
         if fits(&t) { return t; }
     }
     "…".into()
+}
+
+fn capture_width(ui: &egui::Ui) -> f32 {
+    ui.painter().layout_no_wrap(tr("Capture"), crate::theme::semi(14.0), Color32::WHITE).size().x + 40.0 + 16.0
+}
+
+/// `#ctxmenu hr`: 1 px line with 5 px / 4 px margins.
+pub fn menu_sep(ui: &mut egui::Ui, core: &Core) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 11.0), Sense::hover());
+    ui.painter().hline(r.left() + 4.0..=r.right() - 4.0, r.center().y, Stroke::new(1.0, core.pal.line));
 }
 
 pub fn menu_item(ui: &mut egui::Ui, core: &Core, ic: &str, label: &str, hint: Option<&str>, danger: bool) -> bool {

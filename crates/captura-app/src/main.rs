@@ -41,7 +41,9 @@ fn main() {
         Err(()) => { ipc::send(&data_dir, file.as_deref()); return; }
     };
     // the root window is invisible: it only hosts the tray, hotkeys and the real windows
-    let viewport = egui::ViewportBuilder::default().with_visible(false).with_inner_size([10.0, 10.0]).with_taskbar(false).with_title("Captura");
+    // eframe shows the root after its first paint, so it is also borderless, transparent and parked off-screen
+    let viewport = egui::ViewportBuilder::default().with_visible(false).with_inner_size([1.0, 1.0]).with_position([-32000.0, -32000.0])
+        .with_decorations(false).with_transparent(true).with_taskbar(false).with_active(false).with_title("Captura");
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, ..Default::default() };
     let mut slot = Some((guard, file));
     eframe::run_native("Captura", options, Box::new(move |cc| {

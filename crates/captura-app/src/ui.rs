@@ -41,11 +41,12 @@ pub fn seg2<T: PartialEq + Copy>(ui: &mut Ui, cur: T, items: &[(T, String)], pal
     let mut out = None;
     egui::Frame::new().fill(pal.panel2).stroke(Stroke::new(1.0, pal.line)).corner_radius(10).inner_margin(3).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        ui.horizontal(|ui| {
+        // explicit LTR: rows place their controls right-to-left, which would reverse the segments
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             for (v, label) in items {
                 let on = *v == cur;
                 let galley = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.0), pal.text);
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 24.0, 28.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 24.0, 29.0), Sense::click());
                 let a = ui.ctx().animate_bool_with_time(resp.id, on, 0.15);
                 if a > 0.0 {
                     ui.painter().rect_filled(rect.translate(Vec2::new(0.0, 1.0)), 8, Color32::from_black_alpha((50.0 * a) as u8));
@@ -85,9 +86,9 @@ pub fn primary(ui: &mut Ui, icon: Option<&str>, text: &str, core: &Core) -> egui
 }
 
 pub fn button_styled(ui: &mut Ui, icon: Option<&str>, text: &str, fill: Color32, ink: Color32, border: Option<Color32>) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(14.0), ink);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), crate::theme::semi(14.0), ink);
     let iw = if icon.is_some() { 26.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28.0 + iw, 34.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 30.0 + iw, 38.0), Sense::click());
     let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let fill = fill.gamma_multiply(1.0 + 0.08 * hov);
     ui.painter().rect_filled(rect, 10, fill);
@@ -101,6 +102,55 @@ pub fn button_styled(ui: &mut Ui, icon: Option<&str>, text: &str, fill: Color32,
 /// Neutral button (panel colour, thin border).
 pub fn plain(ui: &mut Ui, icon: Option<&str>, text: &str, core: &Core) -> egui::Response {
     button_styled(ui, icon, text, core.pal.panel2, core.pal.text, Some(core.pal.line2))
+}
+
+/// `.btn.sm`: 5x10 padding, 13 px, radius 8, panel-2 fill with a line-2 border (`ghost`: no fill, no border).
+pub fn small(ui: &mut Ui, text: &str, core: &Core, ghost: bool) -> egui::Response {
+    let pal = core.pal;
+    let galley = ui.painter().layout_no_wrap(text.to_string(), crate::theme::semi(13.0), pal.text);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 22.0, 28.0), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+    if ghost { if hov > 0.0 { ui.painter().rect_filled(rect, 8, pal.hover().gamma_multiply(hov)); } }
+    else {
+        ui.painter().rect_filled(rect, 8, pal.panel2);
+        ui.painter().rect_stroke(rect, 8, Stroke::new(1.0, pal.line2.lerp_to_gamma(pal.text3, hov)), egui::StrokeKind::Inside);
+    }
+    ui.painter().galley(egui::pos2(rect.left() + 11.0, rect.center().y - galley.size().y / 2.0), galley, pal.text);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// `.select`: panel fill, line border, radius 10, chevron; opens a menu of `items`. Returns the picked value.
+pub fn select<T: PartialEq + Clone>(ui: &mut Ui, id: &str, cur: &T, items: &[(T, String)], pal: crate::theme::Palette) -> Option<T> {
+    let label = items.iter().find(|i| i.0 == *cur).map(|i| i.1.clone()).unwrap_or_default();
+    let w = items.iter().map(|i| ui.painter().layout_no_wrap(i.1.clone(), FontId::proportional(14.0), pal.text).size().x).fold(0.0, f32::max) + 50.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 38.0), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    ui.painter().rect_filled(rect, 10, pal.panel);
+    ui.painter().rect_stroke(rect, 10, Stroke::new(1.0, pal.line.lerp_to_gamma(pal.line2, hov)), egui::StrokeKind::Inside);
+    ui.painter().text(egui::pos2(rect.left() + 11.0, rect.center().y), Align2::LEFT_CENTER, &label, FontId::proportional(14.0), pal.text);
+    let c = egui::pos2(rect.right() - 17.0, rect.center().y);
+    ui.painter().line(vec![c + Vec2::new(-4.0, -2.0), c + Vec2::new(0.0, 2.0), c + Vec2::new(4.0, -2.0)], Stroke::new(1.6, pal.text));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mut out = None;
+    egui::Popup::menu(&resp).id(egui::Id::new(("select", id))).show(|ui| {
+        ui.set_min_width(w.max(160.0));
+        for (v, l) in items {
+            let (r, rr) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::click());
+            if rr.hovered() { ui.painter().rect_filled(r, 8, pal.hover()); }
+            if *v == *cur { icons::paint(ui.painter(), Rect::from_min_size(egui::pos2(r.left() + 8.0, r.center().y - 8.0), Vec2::splat(16.0)), "check", pal.accent); }
+            ui.painter().text(egui::pos2(r.left() + 32.0, r.center().y), Align2::LEFT_CENTER, l, FontId::proportional(14.0), pal.text);
+            if rr.clicked() { if *v != *cur { out = Some(v.clone()); } ui.close(); }
+        }
+    });
+    out
+}
+
+/// `.pill`: tiny rounded status label.
+pub fn pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) {
+    let g = ui.painter().layout_no_wrap(text.to_string(), crate::theme::semi(11.0), fg);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 16.0, g.size().y + 2.0), Sense::hover());
+    ui.painter().rect_filled(rect, 10, bg);
+    ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, fg);
 }
 
 pub fn danger(ui: &mut Ui, text: &str, core: &Core) -> egui::Response {
@@ -159,7 +209,7 @@ pub fn modal(ctx: &egui::Context, pal: crate::theme::Palette, title: &str, width
     });
     let mut close = false;
     egui::Window::new(title).title_bar(false).order(egui::Order::Foreground).collapsible(false).resizable(false)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0]).fixed_size([width, 0.0]).frame(egui::Frame::window(&ctx.style()).fill(pal.panel).corner_radius(18).inner_margin(egui::Margin { left: 22, right: 22, top: 14, bottom: 18 })).show(ctx, |ui| {
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0]).min_width(width).max_width(width).frame(egui::Frame::window(&ctx.style()).fill(pal.panel).corner_radius(18).inner_margin(egui::Margin { left: 22, right: 22, top: 14, bottom: 18 })).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(title).font(crate::theme::semi(18.0)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

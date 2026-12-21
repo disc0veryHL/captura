@@ -58,13 +58,16 @@ pub struct Viewer {
     ed: Option<Editor>,
     confirm_delete: bool,
     started: bool,
+    /// scale the photo was drawn at last frame, for the zoom % in the bar
+    shown_scale: f32,
+    more_open: bool,
 }
 
 impl Viewer {
     pub fn new(id: u64, list: Vec<Photo>, index: usize, standalone: bool, folder: String, in_library: bool) -> Viewer {
         Viewer {
             id, index: index.min(list.len().saturating_sub(1)), list, standalone, folder, in_library, want_edit: false, fullscreen: None, zoom: None, pan: Vec2::ZERO,
-            info: false, last_move: Instant::now(), film_pos: f32::NAN, last_wheel: Instant::now(), ed: None, confirm_delete: false, started: false,
+            info: false, last_move: Instant::now(), film_pos: f32::NAN, last_wheel: Instant::now(), ed: None, confirm_delete: false, started: false, shown_scale: 1.0, more_open: false,
         }
     }
 
@@ -107,7 +110,7 @@ impl Viewer {
         if ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_down()) { self.last_move = Instant::now(); }
         let editing = self.ed.is_some();
         let auto_hide = core.s_bool("autoHideBar", true);
-        let bar_visible = !auto_hide || editing || self.last_move.elapsed() < Duration::from_millis(2600) || self.info;
+        let bar_visible = !auto_hide || editing || self.last_move.elapsed() < Duration::from_millis(2600) || self.more_open;
         if !bar_visible { ctx.set_cursor_icon(egui::CursorIcon::None); } else if auto_hide { ctx.request_repaint_after(Duration::from_millis(400)); }
         if !self.keys(ctx, core, &p) { return false; }
         let opacity = core.viewer_opacity();
@@ -115,8 +118,6 @@ impl Viewer {
         // side panels first so the image gets the rest
         if editing {
             egui::SidePanel::right("editor").exact_width(320.0).resizable(false).frame(egui::Frame::new().fill(pal.panel).inner_margin(14)).show(ctx, |ui| self.editor_panel(ui, core, &p));
-        } else if self.info {
-            egui::SidePanel::right("info").exact_width(300.0).resizable(false).frame(egui::Frame::new().fill(pal.panel).inner_margin(16)).show(ctx, |ui| info_panel(ui, core, &p));
         }
         let mut close = false;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(backdrop)).show(ctx, |ui| {
@@ -130,7 +131,10 @@ impl Viewer {
                 if r.drag_started() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag); }
                 if r.double_clicked() { let m = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false)); ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!m)); }
             }
-            if bar_visible { close = self.chrome(ui, core, &p, area); }
+            // `.pv.idle`: the skirt fades and drops 24 px, the top buttons fade
+            let vis = ui.ctx().animate_bool_with_time(egui::Id::new("pv-vis"), bar_visible, 0.35);
+            if vis > 0.0 { close = self.chrome(ui, core, &p, area, vis); }
+            if self.info && !editing { info_box(ui, &p, area); }
             if windowed { window_grips(ui, area); }
             // thin frame so the borderless window stays visible; a close button appears when the pointer is near the top-right corner
             ui.painter().rect_stroke(area.shrink(0.5), 0, Stroke::new(1.0, Color32::from_white_alpha(46)), egui::StrokeKind::Inside);
@@ -173,7 +177,9 @@ impl Viewer {
             None => { let e = p.edits.as_ref().map(Edits::from_value).unwrap_or_default(); let (fw, fh) = pipeline::frame_size(p.w, p.h, &e); let (cw, ch) = e.crop.map(|c| (c.w, c.h)).unwrap_or((1.0, 1.0)); (fw as f32 * cw, fh as f32 * ch) }
         };
         let (lw, lh) = if lw < 1.0 || lh < 1.0 { (tsize.x, tsize.y) } else { (lw, lh) };
-        let avail = area.shrink2(Vec2::new(0.0, 0.0)).size() - Vec2::new(0.0, if self.ed.is_some() { 0.0 } else { 96.0 });
+        // web viewer's `avail()`: 40 px at the sides, 54 px on top, the 158 px skirt below (none while editing)
+        let (side, top, bottom) = if self.ed.is_some() { (0.0, 0.0, 0.0) } else { (40.0, 54.0, 158.0) };
+        let avail = Vec2::new((area.width() - side * 2.0).max(100.0), (area.height() - top - bottom).max(100.0));
         let fit = (avail.x / lw).min(avail.y / lh).min(1.0).max(0.01);
         let scale = self.zoom.unwrap_or(fit);
         // wheel
@@ -195,12 +201,12 @@ impl Viewer {
         if resp.double_clicked() { if self.zoom.is_some() { self.zoom = None; self.pan = Vec2::ZERO; } else { self.zoom = Some(1.0); } }
         let size = Vec2::new(lw, lh) * scale;
         if size.x <= avail.x && size.y <= avail.y { self.pan = Vec2::ZERO; }
-        let center = Pos2::new(area.center().x, area.top() + (area.height() - if self.ed.is_some() { 0.0 } else { 96.0 }) / 2.0 + if self.ed.is_some() { 0.0 } else { 0.0 }) + self.pan;
+        let center = Pos2::new(area.center().x, area.top() + top + (area.height() - top - bottom) / 2.0) + self.pan;
         let rect = Rect::from_center_size(center, size);
         ui.painter().with_clip_rect(area).image(tid, rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         if let Some(e) = &mut self.ed { e.img_rect = rect; }
         if editing_crop { self.crop_overlay(ui, rect, resp); }
-        if self.zoom.is_some() { ui.painter().text(area.right_top() + Vec2::new(-16.0, 14.0), Align2::RIGHT_TOP, format!("{}%", (scale * 100.0).round()), FontId::proportional(13.0), Color32::from_white_alpha(190)); }
+        self.shown_scale = scale;
         if self.ed.as_ref().map(|e| e.compare).unwrap_or(false) { ui.painter().text(area.center_top() + Vec2::new(0.0, 16.0), Align2::CENTER_TOP, tr("Original"), FontId::proportional(14.0), Color32::WHITE); }
         // neighbours
         for d in [-2isize, -1, 1, 2] { if let Some(n) = self.list.get((self.index as isize + d).max(0) as usize).filter(|_| self.index as isize + d >= 0) { let n = n.clone(); core.imgs.prefetch(&n); } }
@@ -233,104 +239,211 @@ impl Viewer {
         if resp.drag_stopped() { e.crop_start = None; }
     }
 
-    // ---------- chrome (top bar, arrows, filmstrip) ----------
-    fn chrome(&mut self, ui: &mut egui::Ui, core: &mut Core, p: &Photo, area: Rect) -> bool {
-        let pal = core.pal;
+    // ---------- chrome: `.pv-top` buttons, `.pv-skirt` with the filmstrip and `.pv-bar` ----------
+    fn chrome(&mut self, ui: &mut egui::Ui, core: &mut Core, p: &Photo, area: Rect, vis: f32) -> bool {
         let mut close = false;
         let editing = self.ed.is_some();
-        // top bar
-        let bar = Rect::from_min_size(area.min, Vec2::new(area.width(), 52.0));
-        ui.painter().rect_filled(bar, 0, Color32::from_black_alpha(110));
-        ui.painter().text(bar.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, format!("{}  ·  {}/{}", p.name, self.index + 1, self.list.len()), FontId::proportional(14.0), Color32::from_white_alpha(230));
-        let mut x = bar.right() - 12.0;
-        let mut btn = |ui: &mut egui::Ui, ic: &str, tip: &str, on: bool| -> bool {
-            x -= 38.0;
-            let r = Rect::from_min_size(Pos2::new(x, bar.top() + 7.0), Vec2::splat(38.0));
-            let resp = ui.interact(r, egui::Id::new(("tb", ic, tip)), Sense::click());
-            if resp.hovered() || on { ui.painter().rect_filled(r.shrink(2.0), 9, if on { pal.accent.linear_multiply(0.3) } else { Color32::from_white_alpha(22) }); }
-            icons::paint(ui.painter(), r.shrink(9.0), ic, Color32::WHITE);
-            resp.on_hover_text(tip).clicked()
-        };
-        if btn(ui, "close", &tr("Close (Esc)"), false) { close = true; }
-        let fs = self.fullscreen.unwrap_or(true);
-        if btn(ui, if fs { "window" } else { "fullscreen" }, &tr("Full screen ⇄ window"), false) { self.toggle_fullscreen(ui.ctx()); }
-        if btn(ui, "info", &tr("Photo info (I)"), self.info) { self.info = !self.info; }
-        if btn(ui, "play", &tr("Slideshow"), false) { core.cmds.push(Cmd::Slideshow { list: self.list.clone(), index: self.index }); }
-        if btn(ui, "trash", &tr("Move to Recycle Bin"), false) { self.confirm_delete = true; }
-        if btn(ui, "edit", &tr("Edit photo (E)"), editing) { if editing { self.ed = None; } else { self.start_edit(core); } }
-        if btn(ui, "rotate-cw", &tr("Rotate clockwise"), false) { self.rotate(core, p, 1); }
-        if btn(ui, "rotate-ccw", &tr("Rotate counter-clockwise"), false) { self.rotate(core, p, -1); }
-        if btn(ui, "star", &tr("Star"), p.star) { core.patch(&[p.id.clone()], PhotoPatch { star: Some(!p.star), ..Default::default() }); }
-        if self.standalone && !self.in_library && btn(ui, "plus", &tr("Add this folder to the library"), false) {
-            if let Some(dir) = std::path::Path::new(&p.path).parent() { match core.lib.add_folder(dir) { Ok(_) => { self.in_library = true; core.reload(); core.toast(tr("Folder added")); } Err(e) => core.toast(e) } }
+        ui.set_opacity(vis);
+        // top right: [library] window/fullscreen, close
+        {
+            let mut x = area.right() - 12.0;
+            let y = area.top() + 10.0;
+            let mut top = |ui: &mut egui::Ui, ic: &str, tip: &str| -> bool { x -= 36.0; let r = Rect::from_min_size(Pos2::new(x, y), Vec2::splat(36.0)); x -= 6.0; pv_btn(ui, r, ic, tip, Kind::Small, false) };
+            if top(ui, "close", &tr("Exit (Esc)")) { close = true; }
+            let fs = self.fullscreen.unwrap_or(true);
+            if top(ui, if fs { "restore" } else { "fullscreen" }, &if fs { tr("Window mode (F11)") } else { tr("Full screen (F11)") }) { self.toggle_fullscreen(ui.ctx()); }
+            if self.standalone && top(ui, "photos", &tr("Open Captura library")) { core.cmds.push(Cmd::OpenLibrary); }
         }
-        // arrows
-        for (dir, ic) in [(-1isize, "chevron-left"), (1, "chevron-right")] {
-            let can = if dir < 0 { self.index > 0 } else { self.index + 1 < self.list.len() };
-            if !can { continue; }
-            let c = Pos2::new(if dir < 0 { area.left() + 36.0 } else { area.right() - 36.0 }, area.center().y);
-            let r = Rect::from_center_size(c, Vec2::splat(52.0));
-            let resp = ui.interact(r, egui::Id::new(("arrow", dir)), Sense::click());
-            ui.painter().circle_filled(c, 24.0, Color32::from_black_alpha(if resp.hovered() { 150 } else { 80 }));
-            icons::paint(ui.painter(), Rect::from_center_size(c, Vec2::splat(24.0)), ic, Color32::WHITE);
-            if resp.clicked() { self.go(self.index as isize + dir); }
+        if editing { return close; }
+        // skirt: 158 px, transparent to 55 % black at 45 %; slides down 24 px when idle
+        let drop = 24.0 * (1.0 - vis);
+        let skirt = Rect::from_min_max(Pos2::new(area.left(), area.bottom() - 158.0 + drop), Pos2::new(area.right(), area.bottom() + drop));
+        let mut m = egui::Mesh::default();
+        let stops = [(0.0, 0u8), (0.45, 140), (1.0, 140)];
+        for (i, (f, a)) in stops.iter().enumerate() {
+            let yy = skirt.top() + skirt.height() * f;
+            m.colored_vertex(Pos2::new(skirt.left(), yy), Color32::from_black_alpha(*a));
+            m.colored_vertex(Pos2::new(skirt.right(), yy), Color32::from_black_alpha(*a));
+            if i > 0 { let k = (i as u32) * 2; m.add_triangle(k - 2, k - 1, k); m.add_triangle(k - 1, k, k + 1); }
         }
-        // filmstrip: glides to the current photo; items shrink, dim and tilt with their distance from the centre
-        if !editing {
-            let n = self.list.len() as isize;
-            let h = 64.0;
-            let y = area.bottom() - h - 14.0;
-            let strip = Rect::from_min_max(Pos2::new(area.left(), y - 10.0), area.max);
-            ui.painter().rect_filled(strip, 0, Color32::from_black_alpha(90));
-            let cx = area.center().x;
-            let target = self.index as f32;
-            if self.film_pos.is_nan() { self.film_pos = target; }
-            let diff = target - self.film_pos;
-            if diff.abs() > 0.002 {
-                let dt = ui.ctx().input(|i| i.stable_dt).min(0.05);
-                self.film_pos += diff * (1.0 - (-14.0 * dt).exp());
-                ui.ctx().request_repaint();
-            } else { self.film_pos = target; }
-            let three = core.s_str("filmstrip").unwrap_or("3d") == "3d";
-            let c0 = self.film_pos.round() as isize;
-            for i in (c0 - 11)..=(c0 + 11) {
-                if i < 0 || i >= n { continue; }
-                let off = i as f32 - self.film_pos;
-                let near = (1.0 - off.abs()).clamp(0.0, 1.0); // 1 at the centre, 0 one slot away
-                let ph = self.list[i as usize].clone();
-                let w = h * (ph.w.max(1) as f32 / ph.h.max(1) as f32).clamp(0.6, 1.8);
-                let r = Rect::from_center_size(Pos2::new(cx + off * (h * 1.15), y + h / 2.0), Vec2::new(w, h * (0.86 + 0.14 * near)));
-                if r.right() < area.left() || r.left() > area.right() { continue; }
-                let id = egui::Id::new(("film", i));
-                let resp = ui.interact(r, id, Sense::click());
-                let hov = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
-                let edge = (1.0 - ((off.abs() - 8.0) / 3.0)).clamp(0.0, 1.0); // fade out at the far ends
-                let r = r.translate(Vec2::new(0.0, -3.0 * hov));
-                if !three { ui.painter().rect_filled(r, 4, pal.tile.gamma_multiply(edge)); }
-                if let Some((tid, sz)) = core.imgs.thumb(&ph).map(|t| (t.id(), t.size_vec2())) {
-                    let (ta, ra) = (sz.x / sz.y, r.width() / r.height());
-                    let uv = if ta > ra { let k = ra / ta; Rect::from_min_max(Pos2::new(0.5 - k / 2.0, 0.0), Pos2::new(0.5 + k / 2.0, 1.0)) } else { let k = ta / ra; Rect::from_min_max(Pos2::new(0.0, 0.5 - k / 2.0), Pos2::new(1.0, 0.5 + k / 2.0)) };
-                    let bright = (150.0 + 105.0 * near.max(hov * 0.8)) as u8;
-                    let col = Color32::from_gray(bright).gamma_multiply(edge);
-                    if three {
-                        // the side far from the centre is shorter, like a card turned away
-                        let far = (0.07 * off.abs().min(4.0)).min(0.3) * (1.0 - near * 0.0);
-                        let tilt = r.height() * far * (1.0 - near);
-                        let (l, rt) = if off < 0.0 { (tilt, 0.0) } else { (0.0, tilt) };
-                        let mut m = egui::Mesh::with_texture(tid);
-                        let pts = [(Pos2::new(r.left(), r.top() + l), uv.left_top()), (Pos2::new(r.right(), r.top() + rt), uv.right_top()), (Pos2::new(r.right(), r.bottom() - rt), uv.right_bottom()), (Pos2::new(r.left(), r.bottom() - l), uv.left_bottom())];
-                        for (p, t) in pts { m.vertices.push(egui::epaint::Vertex { pos: p, uv: t, color: col }); }
-                        m.indices.extend([0, 1, 2, 0, 2, 3]);
-                        ui.painter().add(egui::Shape::mesh(m));
-                    } else {
-                        ui.painter().add(egui::epaint::RectShape::filled(r, 4, col).with_texture(tid, uv));
-                    }
+        ui.painter().add(egui::Shape::mesh(m));
+        // the bar: status | actions pill | zoom text, padding 4 18 14; the film (92 px) sits on top of it
+        let bar_h = 46.0 + 10.0 + 4.0 + 14.0;
+        let bar = Rect::from_min_max(Pos2::new(skirt.left() + 18.0, skirt.bottom() - bar_h + 4.0), Pos2::new(skirt.right() - 18.0, skirt.bottom() - 14.0));
+        let film = Rect::from_min_max(Pos2::new(skirt.left(), bar.top() - 4.0 - 92.0), Pos2::new(skirt.right(), bar.top() - 4.0));
+        self.filmstrip(ui, core, film);
+        // actions pill
+        let items: [(&str, &str, String); 13] = [
+            ("nav", "left", tr("Previous photo (←)")), ("nav", "right", tr("Next photo (→)")), ("gap", "", String::new()),
+            ("small", "zoomout", tr("Zoom out (−)")), ("small", "1:1", tr("Zoom to 1:1 (1)")), ("small", "zoom", tr("Zoom in (+)")), ("gap", "", String::new()),
+            ("small", "rotate", tr("Rotate counter-clockwise ([)")), ("small", "rotateR", tr("Rotate clockwise (])")), ("gap", "", String::new()),
+            ("small", "play", tr("Play slideshow (F5)")), ("small", "star", tr("Star (S)")), ("small", "edit", tr("Edit (E)")),
+        ];
+        let w_of = |k: &str| match k { "nav" => 46.0, "gap" => 10.0, _ => 36.0 };
+        let inner: f32 = items.iter().map(|i| w_of(i.0)).sum::<f32>() + 36.0 + 6.0 * items.len() as f32;
+        let pill = Rect::from_center_size(Pos2::new(bar.center().x, bar.center().y), Vec2::new(inner + 20.0, 46.0 + 10.0));
+        ui.painter().rect(pill, 255, Color32::from_rgba_unmultiplied(20, 21, 25, 179), Stroke::new(1.0, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
+        let mut x = pill.left() + 10.0;
+        let fit_now = self.zoom.is_none();
+        for (kind, ic, tip) in items.iter() {
+            let w = w_of(kind);
+            if *kind == "gap" { x += w + 6.0; continue; }
+            let r = Rect::from_center_size(Pos2::new(x + w / 2.0, pill.center().y), Vec2::splat(w));
+            x += w + 6.0;
+            let k = if *kind == "nav" { Kind::Nav } else { Kind::Small };
+            if pv_btn(ui, r, ic, tip, k, *ic == "star" && p.star) {
+                match *ic {
+                    "left" => self.go(self.index as isize - 1),
+                    "right" => self.go(self.index as isize + 1),
+                    "zoomout" => self.zoom = Some((self.shown_scale / 1.25).max(0.02)),
+                    "zoom" => self.zoom = Some((self.shown_scale * 1.25).min(16.0)),
+                    "1:1" => { if fit_now || (self.shown_scale - 1.0).abs() > 0.001 { self.zoom = Some(1.0); } else { self.zoom = None; } self.pan = Vec2::ZERO; }
+                    "rotate" => self.rotate(core, p, -1),
+                    "rotateR" => self.rotate(core, p, 1),
+                    "play" => core.cmds.push(Cmd::Slideshow { list: self.list.clone(), index: self.index }),
+                    "star" => core.patch(&[p.id.clone()], PhotoPatch { star: Some(!p.star), ..Default::default() }),
+                    "edit" => self.start_edit(core),
+                    _ => {}
                 }
-                if near > 0.0 { ui.painter().rect_stroke(r.expand(1.0), 4, Stroke::new(2.0, pal.accent.gamma_multiply(near)), egui::StrokeKind::Outside); }
-                if resp.clicked() { self.go(i); }
             }
         }
+        let more_r = Rect::from_center_size(Pos2::new(x + 18.0, pill.center().y), Vec2::splat(36.0));
+        let more = pv_btn_resp(ui, more_r, "more", &tr("More options"), Kind::Small, false);
+        self.more_menu(ui, core, p, &more);
+        // status (left) and zoom (right), with a 1 px dark text shadow
+        let shadow = |ui: &egui::Ui, pos: Pos2, al: Align2, t: &str, f: FontId, c: Color32| { ui.painter().text(pos + Vec2::new(0.0, 1.0), al, t, f.clone(), Color32::from_black_alpha(200)); ui.painter().text(pos, al, t, f, c); };
+        let max_w = (pill.left() - bar.left() - 16.0).max(40.0);
+        let name = if p.caption.trim().is_empty() { p.name.clone() } else { p.caption.clone() };
+        let mut job = egui::text::LayoutJob::simple_singleline(name, crate::theme::semi(13.5), Color32::from_rgb(0xf2, 0xf2, 0xf4));
+        job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
+        let g = ui.painter().layout_job(job);
+        let gh = g.size().y;
+        let ty = pill.center().y - (gh + 17.0) / 2.0;
+        ui.painter().galley(Pos2::new(bar.left(), ty + 1.0), g.clone(), Color32::from_black_alpha(200));
+        ui.painter().galley(Pos2::new(bar.left(), ty), g, Color32::WHITE);
+        let dims = if p.w > 0 { format!("{} × {}", p.w, p.h) } else { String::new() };
+        let sub = [crate::i18n::trv("{i} of {n}", &[("i", (self.index + 1).to_string()), ("n", self.list.len().to_string())]), dims, fmt_bytes(p.size)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
+        shadow(ui, Pos2::new(bar.left(), ty + gh + 1.0), Align2::LEFT_TOP, &sub, FontId::proportional(12.5), Color32::from_rgb(0xb9, 0xbc, 0xc6));
+        shadow(ui, Pos2::new(bar.right(), pill.center().y), Align2::RIGHT_CENTER, &format!("{}%", (self.shown_scale * 100.0).round()), crate::theme::semi(13.0), Color32::from_rgb(0xd6, 0xd8, 0xe0));
         close
+    }
+
+    /// `.pv-film`: 62 px cards with a white border; ±1 sit 92 px out, the rest 58 px apart, turned away (3D) or flat.
+    fn filmstrip(&mut self, ui: &mut egui::Ui, core: &mut Core, film: Rect) {
+        let n = self.list.len() as isize;
+        let target = self.index as f32;
+        if self.film_pos.is_nan() { self.film_pos = target; }
+        let diff = target - self.film_pos;
+        if diff.abs() > 0.002 {
+            let dt = ui.ctx().input(|i| i.stable_dt).min(0.05);
+            self.film_pos += diff * (1.0 - (-12.0 * dt).exp());
+            ui.ctx().request_repaint();
+        } else { self.film_pos = target; }
+        let flat = core.s_str("filmstrip") == Some("flat");
+        let cx = film.center().x;
+        let c0 = self.film_pos.round() as isize;
+        // far cards first so the centre one is painted on top
+        let mut order: Vec<isize> = ((c0 - 9)..=(c0 + 9)).filter(|i| *i >= 0 && *i < n).collect();
+        order.sort_by(|a, b| (*b as f32 - self.film_pos).abs().partial_cmp(&(*a as f32 - self.film_pos).abs()).unwrap());
+        let painter = ui.painter().with_clip_rect(film.expand2(Vec2::new(0.0, 40.0)));
+        for i in order {
+            let o = i as f32 - self.film_pos;
+            let a = o.abs();
+            let sign = o.signum();
+            let x = if flat { o * 80.0 } else { sign * if a <= 1.0 { a * 92.0 } else { 92.0 + (a - 1.0) * 58.0 } };
+            let near = (1.0 - a).clamp(0.0, 1.0);
+            let scale = 1.0 + near * if flat { 0.12 } else { 0.22 };
+            // perspective 700 px: translateZ(-26 px per step) shrinks the far cards
+            let z = if flat { 0.0 } else { -a.min(5.0) * 26.0 };
+            let persp = 700.0 / (700.0 - z);
+            let ph = self.list[i as usize].clone();
+            let ar = if ph.w > 0 && ph.h > 0 { ph.w as f32 / ph.h as f32 } else { 1.33 };
+            let w = (62.0 * ar).clamp(36.0, 110.0) * scale * persp;
+            let h = 62.0 * scale * persp;
+            let ry = if flat { 0.0 } else { (a * 28.0).min(55.0).to_radians() };
+            let vw = w * ry.cos(); // turned card looks narrower
+            let center = Pos2::new(cx + x * persp, film.top() + 12.0 + 31.0);
+            let r = Rect::from_center_size(center, Vec2::new(vw, h));
+            let alpha = (1.0 - (a - 5.0).max(0.0) * 0.25).clamp(0.0, 1.0);
+            if alpha <= 0.0 || r.right() < film.left() || r.left() > film.right() { continue; }
+            // the far edge gets shorter, like `rotateY` under perspective
+            let tilt = h * 0.5 * (ry.sin() * w / 700.0);
+            let (lt, rt) = if o < 0.0 { (tilt, 0.0) } else { (0.0, tilt) };
+            let quad = [Pos2::new(r.left(), r.top() + lt), Pos2::new(r.right(), r.top() + rt), Pos2::new(r.right(), r.bottom() - rt), Pos2::new(r.left(), r.bottom() - lt)];
+            let id = egui::Id::new(("film", i));
+            let resp = ui.interact(r, id, Sense::click()).on_hover_text(&ph.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let cur = i == self.index as isize;
+            // border: 2 px white (.85), current one white with an accent ring
+            let b = 2.0;
+            let outer = [quad[0] + Vec2::new(-b, -b), quad[1] + Vec2::new(b, -b), quad[2] + Vec2::new(b, b), quad[3] + Vec2::new(-b, b)];
+            if cur { painter.add(egui::Shape::convex_polygon(vec![outer[0] + Vec2::new(-2.0, -2.0), outer[1] + Vec2::new(2.0, -2.0), outer[2] + Vec2::new(2.0, 2.0), outer[3] + Vec2::new(-2.0, 2.0)], Color32::from_rgb(0x5b, 0x6b, 0xff).gamma_multiply(alpha), Stroke::NONE)); }
+            painter.add(egui::Shape::convex_polygon(outer.to_vec(), Color32::from_white_alpha(if cur { 255 } else { 217 }).gamma_multiply(alpha), Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(quad.to_vec(), Color32::from_rgb(0x1c, 0x1d, 0x22).gamma_multiply(alpha), Stroke::NONE));
+            if let Some((tid, sz)) = core.imgs.thumb(&ph).map(|t| (t.id(), t.size_vec2())) {
+                let (ta, ra) = (sz.x / sz.y, w / h);
+                let uv = if ta > ra { let k = ra / ta; Rect::from_min_max(Pos2::new(0.5 - k / 2.0, 0.0), Pos2::new(0.5 + k / 2.0, 1.0)) } else { let k = ta / ra; Rect::from_min_max(Pos2::new(0.0, 0.5 - k / 2.0), Pos2::new(1.0, 0.5 + k / 2.0)) };
+                let col = Color32::WHITE.gamma_multiply(alpha);
+                let mut m = egui::Mesh::with_texture(tid);
+                for (pt, t) in quad.iter().zip([uv.left_top(), uv.right_top(), uv.right_bottom(), uv.left_bottom()]) { m.vertices.push(egui::epaint::Vertex { pos: *pt, uv: t, color: col }); }
+                m.indices.extend([0, 1, 2, 0, 2, 3]);
+                painter.add(egui::Shape::mesh(m));
+                // `-webkit-box-reflect: below 3px`, fading in from 60 % to 18 % white
+                let gap = b * 2.0 + 3.0;
+                let rh = (quad[3].y - quad[0].y) * 0.4;
+                let mut m = egui::Mesh::with_texture(tid);
+                let top_l = quad[3] + Vec2::new(0.0, gap); let top_r = quad[2] + Vec2::new(0.0, gap);
+                let fade = |a: f32| Color32::from_white_alpha((a * 255.0 * alpha) as u8);
+                m.vertices.push(egui::epaint::Vertex { pos: top_l, uv: uv.left_bottom(), color: fade(0.18) });
+                m.vertices.push(egui::epaint::Vertex { pos: top_r, uv: uv.right_bottom(), color: fade(0.18) });
+                m.vertices.push(egui::epaint::Vertex { pos: top_r + Vec2::new(0.0, rh), uv: Pos2::new(uv.right(), uv.bottom() - uv.height() * 0.4), color: fade(0.0) });
+                m.vertices.push(egui::epaint::Vertex { pos: top_l + Vec2::new(0.0, rh), uv: Pos2::new(uv.left(), uv.bottom() - uv.height() * 0.4), color: fade(0.0) });
+                m.indices.extend([0, 1, 2, 0, 2, 3]);
+                painter.add(egui::Shape::mesh(m));
+            }
+            if resp.clicked() { self.go(i); }
+        }
+    }
+
+    /// `.pv-menu`: info, Explorer, export | wheel zoom, auto-hide | (standalone) add folder, library, recycle bin.
+    fn more_menu(&mut self, ui: &mut egui::Ui, core: &mut Core, p: &Photo, anchor: &egui::Response) {
+        let id = egui::Id::new("pv-more");
+        if anchor.clicked() { self.more_open = !self.more_open; }
+        if !self.more_open { return; }
+        let pos = Pos2::new(anchor.rect.left().min(ui.max_rect().right() - 330.0), anchor.rect.top() - 10.0);
+        let mut close = false;
+        let area = egui::Area::new(id).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(pos).show(ui.ctx(), |ui| {
+            egui::Frame::new().fill(Color32::from_rgb(0x1b, 0x1c, 0x21)).stroke(Stroke::new(1.0, Color32::from_rgb(0x2c, 0x2e, 0x36))).corner_radius(12).inner_margin(6)
+                .shadow(egui::Shadow { offset: [0, 16], blur: 40, spread: 0, color: Color32::from_black_alpha(153) }).show(ui, |ui| {
+                ui.set_min_width(308.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let mut item = |ui: &mut egui::Ui, label: &str, checked: Option<bool>| -> bool {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+                    if resp.hovered() { ui.painter().rect_filled(r, 8, Color32::from_rgb(0x2a, 0x2c, 0x34)); }
+                    if checked == Some(true) { ui.painter().text(Pos2::new(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, "✓", crate::theme::semi(14.0), Color32::from_rgb(0x7c, 0x8c, 0xff)); }
+                    ui.painter().text(Pos2::new(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), Color32::from_gray(0xee));
+                    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                };
+                let hr = |ui: &mut egui::Ui| { ui.add_space(5.0); let r = ui.available_rect_before_wrap(); ui.painter().hline(r.left() + 4.0..=r.right() - 4.0, r.top(), Stroke::new(1.0, Color32::from_rgb(0x2c, 0x2e, 0x36))); ui.add_space(6.0); };
+                if item(ui, &tr("Photo info  (I)"), Some(self.info)) { self.info = !self.info; close = true; }
+                if item(ui, &tr("Show in Explorer"), None) { util::reveal(&p.path); close = true; }
+                if item(ui, &tr("Export…"), None) { core.cmds.push(Cmd::Export { photos: vec![p.clone()], name: String::new() }); close = true; }
+                hr(ui);
+                let wz = core.s_bool("wheelZoom", true);
+                if item(ui, &tr("Zoom with mouse wheel (hold Ctrl to navigate)"), Some(wz)) { core.set_setting("wheelZoom", serde_json::json!(!wz)); close = true; }
+                let ah = core.s_bool("autoHideBar", true);
+                if item(ui, &tr("Auto-hide action bar"), Some(ah)) { core.set_setting("autoHideBar", serde_json::json!(!ah)); close = true; }
+                if self.standalone {
+                    hr(ui);
+                    if !self.in_library && item(ui, &tr("Add this folder to Captura"), None) {
+                        if let Some(dir) = std::path::Path::new(&p.path).parent() { match core.lib.add_folder(dir) { Ok(_) => { self.in_library = true; core.reload(); core.toast(tr("Folder added to your library")); } Err(e) => core.toast(e) } }
+                        close = true;
+                    }
+                    if item(ui, &tr("Open Captura library"), None) { core.cmds.push(Cmd::OpenLibrary); close = true; }
+                    if item(ui, &tr("Move to Recycle Bin  (Del)"), None) { self.confirm_delete = true; close = true; }
+                }
+            });
+        });
+        if close || (area.response.clicked_elsewhere() && !anchor.clicked()) || ui.input(|i| i.key_pressed(egui::Key::Escape)) { self.more_open = false; }
     }
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
@@ -356,7 +469,8 @@ impl Viewer {
         let km = core.keymap.clone();
         let k = |id: &str| km.pressed(ctx, id);
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.confirm_delete { self.confirm_delete = false; } else if self.ed.is_some() { self.ed = None; } else if self.info { self.info = false; } else { return false; }
+            // like the web viewer: menu, then zoom back to fit, then close
+            if self.confirm_delete { self.confirm_delete = false; } else if self.more_open { self.more_open = false; } else if self.ed.is_some() { self.ed = None; } else if self.zoom.is_some() { self.zoom = None; self.pan = Vec2::ZERO; } else { return false; }
             return true;
         }
         if self.confirm_delete { return true; }
@@ -580,27 +694,97 @@ fn histogram(ui: &mut egui::Ui, h: &[[u32; 64]; 3], pal: &crate::theme::Palette)
     }
 }
 
-fn info_panel(ui: &mut egui::Ui, core: &mut Core, p: &Photo) {
-    let pal = core.pal;
-    ui.label(egui::RichText::new(&p.name).size(16.0).strong());
-    ui.add_space(8.0);
-    let mut rows: Vec<(String, String)> = vec![
-        (tr("Size"), format!("{} × {} · {:.1} MB", p.w, p.h, p.size as f64 / 1048576.0)),
-        (tr("Folder"), p.folder.clone()),
-    ];
-    if p.dated { rows.push((tr("Date"), chrono::DateTime::from_timestamp_millis(p.ts as i64).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default())); }
+/// `.pv-info`: floating box top-left, 74 px key column.
+fn info_box(ui: &mut egui::Ui, p: &Photo, area: Rect) {
+    let mut rows: Vec<(String, String)> = vec![(tr("File"), p.name.clone())];
+    if p.dated { rows.push((tr("Taken"), chrono::DateTime::from_timestamp_millis(p.ts as i64).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default())); }
+    rows.push((tr("Size"), [if p.w > 0 { format!("{} × {}", p.w, p.h) } else { String::new() }, fmt_bytes(p.size)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")));
     if let Some(c) = &p.camera { rows.push((tr("Camera"), c.clone())); }
     if let Some(l) = &p.lens { rows.push((tr("Lens"), l.clone())); }
     let mut ex = vec![];
+    if let Some(f) = p.fnumber { ex.push(format!("ƒ/{}", format!("{f:.1}").trim_end_matches(".0"))); }
+    if let Some(e) = p.exposure { ex.push(if e < 1.0 { format!("1/{:.0}", 1.0 / e) } else { format!("{e}s") }); }
     if let Some(f) = p.focal { ex.push(format!("{f:.0} mm")); }
-    if let Some(f) = p.fnumber { ex.push(format!("ƒ/{f:.1}")); }
-    if let Some(e) = p.exposure { ex.push(if e < 1.0 { format!("1/{:.0} s", 1.0 / e) } else { format!("{e:.1} s") }); }
-    if let Some(i) = p.iso { ex.push(format!("ISO {i:.0}")); }
+    if let Some(i) = p.iso { ex.push(format!("{}{i:.0}", tr("ISO "))); }
     if !ex.is_empty() { rows.push((tr("Exposure"), ex.join("  "))); }
     if let Some(g) = &p.gps { rows.push((tr("Location"), format!("{:.5}, {:.5}", g.lat, g.lon))); }
-    for (k, v) in rows { ui.label(egui::RichText::new(k).size(11.0).color(pal.text3)); ui.label(egui::RichText::new(v).size(13.0)); ui.add_space(6.0); }
-    ui.add_space(6.0);
-    if ui::plain(ui, Some("reveal"), &tr("Show in Explorer"), core).clicked() { util::reveal(&p.path); }
+    rows.push((tr("Folder"), p.folder.clone()));
+    egui::Area::new(egui::Id::new("pv-info")).order(egui::Order::Foreground).fixed_pos(area.min + Vec2::new(16.0, 14.0)).show(ui.ctx(), |ui| {
+        egui::Frame::new().fill(Color32::from_rgba_unmultiplied(18, 19, 23, 209)).stroke(Stroke::new(1.0, Color32::from_white_alpha(20))).corner_radius(12).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+            ui.set_min_width(232.0);
+            ui.set_max_width(352.0);
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            for (k, v) in rows {
+                ui.horizontal_top(|ui| {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(74.0, 16.0), Sense::hover());
+                    ui.painter().text(r.left_center(), Align2::LEFT_CENTER, k, FontId::proportional(12.5), Color32::from_rgb(0x9a, 0x9d, 0xaa));
+                    ui.add(egui::Label::new(egui::RichText::new(v).size(12.5).color(Color32::from_rgb(0xf2, 0xf2, 0xf4))).wrap());
+                });
+            }
+        });
+    });
+}
+
+/// `fmtBytes` of the web version: 1024 steps, one decimal below 10.
+fn fmt_bytes(n: u64) -> String {
+    if n < 1024 { return format!("{n} B"); }
+    let mut v = n as f64; let mut i = 0;
+    let u = ["KB", "MB", "GB"];
+    loop { v /= 1024.0; if v < 1024.0 || i == 2 { break; } i += 1; }
+    if v < 10.0 { format!("{v:.1} {}", u[i]) } else { format!("{v:.0} {}", u[i]) }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind { Small, Nav }
+
+/// `.pv-btn`: round, grey vertical gradient with a 1 px light border; `.nav` is bigger and accent blue. Returns clicked.
+fn pv_btn(ui: &mut egui::Ui, r: Rect, ic: &str, tip: &str, kind: Kind, on: bool) -> bool { pv_btn_resp(ui, r, ic, tip, kind, on).clicked() }
+
+fn pv_btn_resp(ui: &mut egui::Ui, r: Rect, ic: &str, tip: &str, kind: Kind, on: bool) -> egui::Response {
+    let resp = ui.interact(r, egui::Id::new(("pvb", ic)), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+    let press = if resp.is_pointer_button_down_on() { 0.93 } else { 1.0 };
+    let c = r.center();
+    let rad = r.width() / 2.0 * press;
+    let (top, bot, top_h, bot_h, border) = match kind {
+        Kind::Nav => ((0x5b, 0x6b, 0xff), (0x3e, 0x4b, 0xd8), (0x6d, 0x7b, 0xff), (0x4a, 0x57, 0xe6), 64u8),
+        Kind::Small => ((0x3a, 0x3d, 0x45), (0x24, 0x26, 0x2c), (0x4b, 0x4f, 0x59), (0x2e, 0x31, 0x38), 36u8),
+    };
+    let mix = |a: (u8, u8, u8), b: (u8, u8, u8)| Color32::from_rgb(a.0, a.1, a.2).lerp_to_gamma(Color32::from_rgb(b.0, b.1, b.2), hov);
+    let (ct, cb) = (mix(top, top_h), mix(bot, bot_h));
+    let p = ui.painter();
+    p.circle_filled(c + Vec2::new(0.0, 2.0), rad + 1.0, Color32::from_black_alpha(70)); // drop shadow
+    // gradient disc: a fan whose vertex colours follow y
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(c, ct.lerp_to_gamma(cb, 0.5));
+    let n = 40;
+    for k in 0..=n {
+        let a = k as f32 / n as f32 * std::f32::consts::TAU;
+        let q = c + Vec2::new(a.cos(), a.sin()) * rad;
+        m.colored_vertex(q, ct.lerp_to_gamma(cb, ((q.y - (c.y - rad)) / (2.0 * rad)).clamp(0.0, 1.0)));
+        if k > 0 { m.add_triangle(0, k, k + 1); }
+    }
+    p.add(egui::Shape::mesh(m));
+    p.circle_stroke(c, rad - 0.5, Stroke::new(1.0, Color32::from_white_alpha(border)));
+    // inset highlight along the top
+    p.add(egui::Shape::Path(egui::epaint::PathShape::line((0..=12).map(|k| { let a = std::f32::consts::PI * (1.2 + 0.6 * k as f32 / 12.0); c + Vec2::new(a.cos(), a.sin()) * (rad - 1.5) }).collect(), Stroke::new(1.0, Color32::from_white_alpha(30)))));
+    let col = if on { Color32::from_rgb(0xff, 0xc9, 0x4d) } else { Color32::from_rgb(0xf2, 0xf2, 0xf4) };
+    match ic {
+        "1:1" => { p.text(c, Align2::CENTER_CENTER, "1:1", crate::theme::semi(11.0), col); }
+        "zoomout" => {
+            let s = 18.0 * press / 24.0; let o = c - Vec2::splat(12.0 * s);
+            let pt = |x: f32, y: f32| o + Vec2::new(x, y) * s;
+            p.circle_stroke(pt(11.0, 11.0), 7.0 * s, Stroke::new(2.0 * s, col));
+            p.line_segment([pt(20.0, 20.0), pt(16.5, 16.5)], Stroke::new(2.0 * s, col));
+            p.line_segment([pt(8.0, 11.0), pt(14.0, 11.0)], Stroke::new(2.0 * s, col));
+        }
+        _ => {
+            let sz = if kind == Kind::Nav { 22.0 } else { 18.0 } * press;
+            let ir = Rect::from_center_size(c, Vec2::splat(sz));
+            if on && ic == "star" { icons::paint_filled(p, ir, ic, col); } else { icons::paint(p, ir, ic, col); }
+        }
+    }
+    resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Open the borderless viewer at ~78% of the monitor, centred.

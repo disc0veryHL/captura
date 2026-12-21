@@ -13,30 +13,46 @@ pub struct SettingsState { recording: Option<String>, hk_text: std::collections:
 
 fn row(ui: &mut egui::Ui, pal: crate::theme::Palette, title: &str, sub: Option<&str>, add: impl FnOnce(&mut egui::Ui)) { row_w(ui, pal, title, sub, 260.0, add) }
 
-/// Label on the left, control on the right (`reserve` = room kept for the control), 1 px rule below.
+/// `.set-row`: label (500 weight) + grey sub line on the left, control on the right, 12 px padding, 1 px rule.
+/// `reserve` is the room kept for the control.
 fn row_w(ui: &mut egui::Ui, pal: crate::theme::Palette, title: &str, sub: Option<&str>, reserve: f32, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(12.0);
+    // `align-items: center`: pad the label by half of how much taller the control was last frame
+    let mem = ui.id().with(("row_h", title));
+    let (ctrl_h, label_h): (f32, f32) = ui.ctx().data(|d| d.get_temp(mem).unwrap_or((0.0, 0.0)));
     ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - reserve).max(120.0));
-            ui.spacing_mut().item_spacing.y = 1.0;
-            ui.label(egui::RichText::new(title).size(14.0));
-            if let Some(s) = sub { ui.label(egui::RichText::new(s).size(12.5).color(pal.text3)); }
+        let l = ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - reserve - 16.0).max(120.0));
+            ui.add_space(((ctrl_h - label_h) / 2.0).max(0.0));
+            let t = ui.cursor().top();
+            label_block(ui, pal, title, sub);
+            ui.min_rect().bottom() - t
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+        let c = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+        let h = (c.response.rect.height(), l.inner);
+        if h != (ctrl_h, label_h) { ui.ctx().data_mut(|d| d.insert_temp(mem, h)); ui.ctx().request_repaint(); }
     });
     rule(ui, pal);
 }
 
-/// Label above, control below (the old `.set-row.stack`).
+fn label_block(ui: &mut egui::Ui, pal: crate::theme::Palette, title: &str, sub: Option<&str>) {
+    ui.spacing_mut().item_spacing.y = 1.0;
+    ui.label(egui::RichText::new(title).font(theme::semi(14.0)).color(pal.text));
+    if let Some(s) = sub { ui.label(egui::RichText::new(s).size(12.5).color(pal.text3)); }
+}
+
+/// `.set-row.stack`: label above, control below.
 fn row_stack(ui: &mut egui::Ui, pal: crate::theme::Palette, title: &str, sub: Option<&str>, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(12.0);
-    ui.spacing_mut().item_spacing.y = 1.0;
-    ui.label(egui::RichText::new(title).size(14.0));
-    if let Some(s) = sub { ui.label(egui::RichText::new(s).size(12.5).color(pal.text3)); }
+    label_block(ui, pal, title, sub);
     ui.add_space(9.0);
     add(ui);
     rule(ui, pal);
+}
+
+/// `.input` (12.5 px inside `.dir-row`): panel fill, line border, radius 10, 8x10 padding.
+fn input(text: &mut String, w: f32) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).desired_width(w).margin(egui::Margin::symmetric(10, 9)).font(egui::FontId::proportional(12.5))
 }
 
 fn rule(ui: &mut egui::Ui, pal: crate::theme::Palette) {
@@ -58,37 +74,51 @@ fn sw_row(ui: &mut egui::Ui, core: &mut Core, title: &str, sub: Option<&str>, ke
 pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, section: &mut &'static str) -> bool {
     let sections: [(&'static str, &str, String); 6] = [("appearance", "sun", tr("Appearance")), ("viewer", "photos", tr("Photo viewer")), ("capture", "camera", tr("Screenshots")), ("library", "folder", tr("Library")), ("keys", "keyboard", tr("Shortcuts")), ("updates", "refresh", tr("Updates"))];
     let mut sec = *section;
-    let open = ui::modal(ctx, core.pal, &tr("Settings"), 980.0, |ui| {
+    let pal = core.pal;
+    // `.modal-card` is at most 100vh - 60 px; head ~56 px, body padding 24 px
+    let max_h = (ctx.screen_rect().height() - 60.0 - 56.0 - 24.0).max(300.0);
+    let open = ui::modal(ctx, pal, &tr("Settings"), 980.0, |ui| {
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 18.0;
-            ui.vertical(|ui| {
-                ui.set_width(170.0);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            // `.settings-nav`: 170 px column, 12 px right padding, border on the right
+            let nav = ui.vertical(|ui| {
+                ui.set_width(158.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (id, ic, label) in &sections {
                     let on = sec == *id;
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(158.0, 36.0), Sense::click());
-                    let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+                    let galley = ui.painter().layout(label.clone(), egui::FontId::proportional(14.0), pal.text, 158.0 - 20.0 - 28.0);
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(158.0, (galley.size().y + 16.0).max(36.0)), Sense::click());
+                    let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
                     let act = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.15);
-                    if hov > 0.0 { ui.painter().rect_filled(rect, 8, core.pal.hover().gamma_multiply(hov)); }
-                    if act > 0.0 { ui.painter().rect_filled(rect, 8, core.pal.accent.linear_multiply(0.16 * act)); }
-                    let col = core.pal.text2.lerp_to_gamma(core.pal.text, hov.max(act));
-                    icons::paint(ui.painter(), Rect::from_min_size(rect.min + Vec2::new(10.0, 9.0), Vec2::splat(18.0)), ic, col);
-                    ui.painter().text(rect.min + Vec2::new(38.0, 18.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(14.0), col);
-                    if resp.clicked() { sec = id; st.recording = None; }
+                    if hov > 0.0 && !on { ui.painter().rect_filled(rect, 8, pal.hover().gamma_multiply(hov)); }
+                    if act > 0.0 { ui.painter().rect_filled(rect, 8, pal.accent.linear_multiply(0.16 * act)); }
+                    let col = pal.text2.lerp_to_gamma(pal.text, hov.max(act));
+                    icons::paint(ui.painter(), Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.center().y - 9.0), Vec2::splat(18.0)), ic, col);
+                    let g = ui.painter().layout(label.clone(), egui::FontId::proportional(14.0), col, 158.0 - 20.0 - 28.0);
+                    ui.painter().galley(Pos2::new(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, col);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { sec = id; st.recording = None; }
                 }
             });
-            ui.add(egui::Separator::default().vertical().spacing(0.0));
+            ui.add_space(12.0);
+            let x = ui.cursor().left();
+            ui.add_space(18.0);
             ui.vertical(|ui| {
-                ui.set_width(740.0);
-                egui::ScrollArea::vertical().min_scrolled_height(470.0).max_height(560.0).auto_shrink([false, false]).show(ui, |ui| match sec {
-                    "appearance" => appearance(ui, core, st),
-                    "viewer" => viewer(ui, core),
-                    "library" => library(ui, core),
-                    "capture" => capture(ui, core, st),
-                    "updates" => updates(ui, core),
-                    _ => shortcuts(ui, core, st),
+                ui.set_width(748.0);
+                egui::ScrollArea::vertical().id_salt(("settings", sec)).min_scrolled_height(max_h).max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.set_min_height(440.0);
+                    ui.set_width(748.0 - 14.0);
+                    match sec {
+                        "appearance" => appearance(ui, core, st),
+                        "viewer" => viewer(ui, core),
+                        "library" => library(ui, core),
+                        "capture" => capture(ui, core, st),
+                        "updates" => updates(ui, core),
+                        _ => shortcuts(ui, core, st),
+                    }
                 });
             });
+            let r = ui.min_rect();
+            ui.painter().vline(x, nav.response.rect.top()..=r.bottom(), Stroke::new(1.0, pal.line));
         });
     });
     *section = sec;
@@ -99,9 +129,8 @@ fn appearance(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
     let pal = core.pal;
     let mut lang = core.s_str("language").unwrap_or("auto").to_string();
     row(ui, pal, &tr("Language"), Some(&tr("Captura restarts its window to switch language")), |ui| {
-        egui::ComboBox::from_id_salt("lang").selected_text(LANGS.iter().find(|l| l.0 == lang).map(|l| if l.0 == "auto" { tr(l.1) } else { l.1.to_string() }).unwrap_or_default()).width(200.0).show_ui(ui, |ui| {
-            for (code, name) in LANGS { ui.selectable_value(&mut lang, code.to_string(), if code == "auto" { tr(name) } else { name.to_string() }); }
-        });
+        let items: Vec<(String, String)> = LANGS.iter().map(|(code, name)| (code.to_string(), if *code == "auto" { tr(name) } else { name.to_string() })).collect();
+        if let Some(v) = ui::select(ui, "lang", &lang, &items, pal) { lang = v; }
     });
     if Some(lang.as_str()) != core.s_str("language").or(Some("auto")) { core.set_setting("language", if lang == "auto" { Value::Null } else { json!(lang) }); }
     let theme_now = core.s_str("theme").unwrap_or("dark").to_string();
@@ -221,7 +250,7 @@ fn appearance(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
     if let Some(g) = pick { core.set_setting("gridGap", json!(g)); }
     sw_row(ui, core, &tr("Show badges"), Some(&tr("Edited / album markers on thumbnails")), "showBadges", true);
     ui.add_space(14.0);
-    if ui::plain(ui, None, &tr("Reset appearance"), core).clicked() {
+    if ui::small(ui, &tr("Reset appearance"), core, false).clicked() {
         for k in ["theme", "accent", "thumbShape", "thumbRadius", "gridGap", "showBadges", "thumbSize"] { core.set_setting(k, Value::Null); }
     }
 }
@@ -247,7 +276,7 @@ fn viewer(ui: &mut egui::Ui, core: &mut Core) {
     let mut pick = None;
     row(ui, pal, &tr("Slideshow speed"), None, |ui| {
         let list: Vec<(u32, String)> = [3u32, 5, 8, 12].iter().map(|s| (*s, crate::i18n::trv("{n} seconds", &[("n", s.to_string())]))).collect();
-        pick = ui::seg2(ui, secs, &list, pal);
+        pick = ui::select(ui, "slidesecs", &secs, &list, pal);
     });
     if let Some(v) = pick { core.set_setting("slideSeconds", json!(v)); }
 }
@@ -256,7 +285,7 @@ fn library(ui: &mut egui::Ui, core: &mut Core) {
     let mut dir = core.s_str("exportDir").unwrap_or("").to_string();
     row_w(ui, core.pal, &tr("Export folder"), Some(&tr("Where exports and collages are saved")), 420.0, |ui| {
         if ui::plain(ui, None, &tr("Browse…"), core).clicked() { core.cmds.push(Cmd::PickFolder(Purpose::ExportDir)); }
-        if ui.add(egui::TextEdit::singleline(&mut dir).desired_width(300.0).margin(egui::Margin::symmetric(10, 8))).lost_focus() { core.set_setting("exportDir", json!(dir.clone())); }
+        if ui.add(input(&mut dir, 260.0)).lost_focus() { core.set_setting("exportDir", json!(dir.clone())); }
     });
     let folders = if core.folders.is_empty() { tr("None") } else { core.folders.join("\n") };
     row(ui, core.pal, &tr("Watched folders"), Some(&folders), |ui| {
@@ -271,7 +300,7 @@ fn capture(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
     let mut dir = core.s_str("screenshotDir").unwrap_or("").to_string();
     row_w(ui, pal, &tr("Save folder"), Some(&tr("Screenshots are saved here in monthly folders and appear under Screenshots")), 420.0, |ui| {
         if ui::plain(ui, None, &tr("Browse…"), core).clicked() { core.cmds.push(Cmd::PickFolder(Purpose::ScreenshotDir)); }
-        if ui.add(egui::TextEdit::singleline(&mut dir).desired_width(300.0).margin(egui::Margin::symmetric(10, 8)).hint_text("Pictures\\Captura\\Screenshots")).lost_focus() {
+        if ui.add(input(&mut dir, 260.0).hint_text("Pictures\\Captura\\Screenshots")).lost_focus() {
             core.set_setting("screenshotDir", if dir.trim().is_empty() { Value::Null } else { json!(dir.trim()) });
         }
     });
@@ -317,15 +346,19 @@ fn capture(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
         let recording = st.recording.as_deref() == Some(mode);
         row_w(ui, pal, &name, None, 440.0, |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if ui::plain(ui, None, &tr("Default"), core).clicked() { commit = Some(def.to_string()); }
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(210.0, 36.0), Sense::click());
+            if ui::small(ui, &tr("Default"), core, false).on_hover_text(tr("Restore default")).clicked() { commit = Some(def.to_string()); }
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(210.0, 38.0), Sense::click());
             ui.painter().rect_filled(rect, 10, pal.panel);
             ui.painter().rect_stroke(rect, 10, Stroke::new(1.0, if recording { pal.accent } else { pal.line }), egui::StrokeKind::Inside);
             let text = if recording { tr("Press keys…") } else if cur.is_empty() { tr("None") } else { core.hotkey_label(mode) };
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.5), if recording { pal.text2 } else { pal.text });
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(14.0), if recording { pal.text2 } else { pal.text });
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !recording { st.recording = Some(mode.to_string()); core.cmds.push(Cmd::HotkeysOff); }
-            let (label, col) = match status { "ok" => ("active", Color32::from_rgb(0x2f, 0xbf, 0x71)), "taken" => ("in use by another app", pal.danger), _ => ("off", pal.text3) };
-            ui.label(egui::RichText::new(label).size(12.0).color(col));
+            // `.pill` / `.pill.green`, red text when the key is taken
+            match status {
+                "ok" => ui::pill(ui, "active", Color32::from_rgb(0x4a, 0xde, 0x80), Color32::from_rgba_unmultiplied(74, 222, 128, 38)),
+                "taken" => ui::pill(ui, "in use by another app", pal.danger, pal.accent.linear_multiply(0.18)),
+                _ => ui::pill(ui, "off", pal.accent, pal.accent.linear_multiply(0.18)),
+            }
         });
         if recording {
             if let Some(c) = &rec_combo { st.recording = None; commit = Some(if c == "\u{1}" { cur.clone() } else { c.clone() }); core.cmds.push(Cmd::ReapplyHotkeys); }
@@ -348,9 +381,12 @@ fn capture(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
 
 fn shortcuts(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
     let pal = core.pal;
+    // `.keymap-top`
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(tr("Click + and press a key combination. Shortcuts follow the physical key, so they work in any keyboard layout.")).size(12.0).color(pal.text3));
-        if ui::plain(ui, None, &tr("Reset all"), core).clicked() { core.set_setting("keymap", Value::Null); }
+        let w = ui.available_width() - 130.0;
+        ui.vertical(|ui| { ui.set_width(w); ui.label(egui::RichText::new(tr("Click + and press a key combination. Shortcuts follow the physical key, so they work in any keyboard layout.")).size(13.0).color(pal.text3)); });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if ui::small(ui, &tr("Reset all"), core, false).clicked() { core.set_setting("keymap", Value::Null); } });
     });
     // capture a key press while recording
     let mut recorded: Option<String> = None;
@@ -358,34 +394,67 @@ fn shortcuts(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
         ui.ctx().input(|i| for e in &i.events { if let egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } = e {
             if *key == egui::Key::Escape { recorded = Some(String::new()); } else if let Some(c) = keys::combo_of(physical_key.unwrap_or(*key), *modifiers) { recorded = Some(c); }
         } });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
     }
     let mut km = core.settings.get("keymap").and_then(|v| v.as_object().cloned()).unwrap_or_default();
     let mut dirty = false;
+    let kbd = |ui: &mut egui::Ui, text: &str, col: Color32, border: Color32| -> (Rect, egui::Response) {
+        let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.0), col);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 18.0, 22.0), Sense::click());
+        ui.painter().rect_filled(r, 5, pal.panel2);
+        ui.painter().rect_stroke(r, 5, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        ui.painter().galley(Pos2::new(r.left() + 9.0, r.center().y - g.size().y / 2.0), g, col);
+        (r, resp)
+    };
     for (scope, label) in SCOPES {
-        ui.add_space(10.0);
+        ui.add_space(16.0);
         ui::section_label(ui, &tr(label), core);
+        ui.add_space(4.0);
         for (id, sc, name, _) in ACTIONS.iter() {
             if *sc != scope { continue; }
             let mut list = core.keymap.keys_for(id);
             let custom = km.contains_key(*id);
             let mut changed = false;
+            // `.key-row`: 220 px label | chips | Default, 6 px padding, rule below
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.add_sized([230.0, 24.0], egui::Label::new(tr(name)));
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (lr, _) = ui.allocate_exact_size(Vec2::new(220.0, 22.0), Sense::hover());
+                ui.painter().text(Pos2::new(lr.left(), lr.center().y), egui::Align2::LEFT_CENTER, tr(name), egui::FontId::proportional(14.0), if custom { pal.accent } else { pal.text });
+                ui.add_space(6.0);
                 let mut remove = None;
                 for (i, c) in list.iter().enumerate() {
-                    let r = ui.add(egui::Button::new(format!("{}  ×", keys::pretty(c))).small());
-                    if r.on_hover_text(tr("Remove")).clicked() { remove = Some(i); }
+                    // `.key-chip`: combo + a small × that turns red on hover
+                    let g = ui.painter().layout_no_wrap(keys::pretty(c), egui::FontId::proportional(12.0), pal.text2);
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 30.0, 22.0), Sense::hover());
+                    ui.painter().rect_filled(r, 5, pal.panel2);
+                    ui.painter().rect_stroke(r, 5, Stroke::new(1.0, pal.line2), egui::StrokeKind::Inside);
+                    ui.painter().galley(Pos2::new(r.left() + 8.0, r.center().y - g.size().y / 2.0), g, pal.text2);
+                    let xr = Rect::from_center_size(Pos2::new(r.right() - 10.0, r.center().y), Vec2::new(14.0, 18.0));
+                    let x = ui.interact(xr, egui::Id::new(("kx", *id, i)), Sense::click());
+                    ui.painter().text(xr.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(13.0), if x.hovered() { pal.danger } else { pal.text3 });
+                    if x.on_hover_text(tr("Remove")).clicked() { remove = Some(i); }
                 }
                 if let Some(i) = remove { list.remove(i); changed = true; }
                 let rec = st.recording.as_deref() == Some(*id);
-                if ui.add(egui::Button::new(if rec { tr("Press keys…") } else { "+".to_string() }).small()).clicked() { st.recording = if rec { None } else { Some(id.to_string()) }; }
+                let pulse = if rec { 0.775 + 0.225 * (ui.input(|i| i.time) as f32 * std::f32::consts::TAU).cos() } else { 1.0 };
+                let (_, add) = kbd(ui, &if rec { tr("Press keys…") } else { "+".to_string() }, if rec { pal.accent.gamma_multiply(pulse) } else { pal.text2 }, if rec { pal.accent.gamma_multiply(pulse) } else { pal.line2 });
+                if add.on_hover_text(tr("Add a shortcut")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { st.recording = if rec { None } else { Some(id.to_string()) }; }
                 if rec { if let Some(c) = &recorded { st.recording = None; if !c.is_empty() && !list.contains(c) {
                     let clash = core.keymap.conflicts(scope, id, c);
                     if !clash.is_empty() { core.toast(crate::i18n::trv("{key} is also used for: {what}", &[("key", keys::pretty(c)), ("what", clash.iter().map(|x| tr(x)).collect::<Vec<_>>().join(", "))])); }
                     list.push(c.clone()); changed = true;
                 } } }
-                if custom && ui.small_button(tr("Default")).clicked() { km.remove(*id); dirty = true; }
+                if custom {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui::small(ui, &tr("Default"), core, true).on_hover_text(tr("Restore default")).clicked() { km.remove(*id); dirty = true; }
+                    });
+                }
             });
+            ui.add_space(6.0);
+            let r = ui.available_rect_before_wrap();
+            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, pal.line));
+            ui.add_space(1.0);
             if changed {
                 if list == keys::default_keys(id) { km.remove(*id); } else { km.insert(id.to_string(), json!(list)); }
                 dirty = true;
@@ -393,28 +462,31 @@ fn shortcuts(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
         }
     }
     if dirty { core.set_setting("keymap", if km.is_empty() { Value::Null } else { Value::Object(km) }); }
-    ui.add_space(10.0);
-    ui.label(egui::RichText::new(tr("Esc always closes or cancels. Global screenshot hotkeys are set in the Screenshots tab.")).size(12.0).color(pal.text3));
-    let _ = Pos2::ZERO;
+    ui.add_space(14.0);
+    ui.label(egui::RichText::new(tr("Esc always closes or cancels. Global screenshot hotkeys are set in the Screenshots tab.")).size(13.0).color(pal.text3));
 }
 
 fn updates(ui: &mut egui::Ui, core: &mut Core) {
     use crate::update::State;
     let pal = core.pal;
+    // `<p style="font-size:15px">` with its default 15 px margins
+    ui.add_space(15.0);
     ui.label(egui::RichText::new(format!("Captura {}", env!("CARGO_PKG_VERSION"))).size(15.0));
-    ui.add_space(8.0);
+    ui.add_space(3.0);
     sw_row(ui, core, &tr("Check for updates on start"), Some(&tr("Asks github.com which versions exist; nothing is sent about your photos")), "autoUpdate", true);
     sw_row(ui, core, &tr("Install beta versions"), Some(&tr("Include pre-releases: newer features, less tested")), "betaUpdates", false);
-    ui.add_space(8.0);
+    ui.add_space(10.0);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
         if ui::primary(ui, Some("refresh"), &tr("Check for updates"), core).clicked() { core.check_updates(true); }
+        let sub = |t: String| egui::RichText::new(t).size(13.0).color(pal.text3);
         match core.update.clone() {
             State::Idle => {}
-            State::Checking => { ui.label(egui::RichText::new(tr("Checking…")).color(pal.text2)); }
-            State::UpToDate => { ui.label(egui::RichText::new(tr("You have the latest version")).color(pal.text2)); }
-            State::Failed(e) => { ui.label(egui::RichText::new(format!("{}: {e}", tr("Could not check for updates."))).color(pal.text2)); }
+            State::Checking => { ui.label(sub(tr("Checking…"))); }
+            State::UpToDate => { ui.label(sub(tr("You have the latest version"))); }
+            State::Failed(e) => { ui.label(sub(format!("{} {e}", tr("Could not check for updates.")))); }
             State::Available { tag, url } => {
-                ui.label(egui::RichText::new(format!("{} {tag}", tr("Update available:"))).color(pal.text));
+                ui.label(sub(format!("{} {tag}", tr("Update available:"))));
                 if ui::plain(ui, Some("export"), &tr("Download"), core).clicked() { crate::update::open_page(&url); }
             }
         }

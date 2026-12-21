@@ -71,13 +71,34 @@ pub fn paint(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) {
     }
 }
 
+/// Like `paint`, plus each outline filled as a fan from the icon centre (`fill: currentColor`; fine for star-shaped icons).
+pub fn paint_filled(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) {
+    let Some(prims) = table().get(name) else { return };
+    let k = rect.width().min(rect.height()) / 24.0;
+    let origin = rect.center() - egui::vec2(12.0 * k, 12.0 * k);
+    let map = |p: &(f32, f32)| Pos2::new(origin.x + p.0 * k, origin.y + p.1 * k);
+    for prim in prims {
+        if let Prim::Path(subs) = prim { for s in subs {
+            if s.len() < 3 { continue; }
+            let mut m = egui::Mesh::default();
+            m.colored_vertex(rect.center(), color);
+            for p in s { m.colored_vertex(map(p), color); }
+            for i in 1..s.len() as u32 { m.add_triangle(0, i, i + 1); }
+            painter.add(Shape::mesh(m));
+        } }
+    }
+    paint(painter, rect, name, color);
+}
+
 /// A square icon button; returns the response. `on` highlights it with the accent.
 pub fn button(ui: &mut egui::Ui, name: &str, size: f32, tip: &str, on: bool, accent: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
     let hovered = resp.hovered();
     let h = ui.ctx().animate_bool_with_time(resp.id, hovered || on, 0.12);
     if h > 0.0 { ui.painter().rect_filled(rect, 10.0, if on { accent.linear_multiply(0.2) } else { ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(h) }); }
-    let col = if on { accent } else { ui.visuals().text_color().lerp_to_gamma(ui.visuals().strong_text_color(), h) };
+    // `.icon-btn`: text-2 at rest, text on hover
+    let rest = ui.visuals().widgets.noninteractive.fg_stroke.color;
+    let col = if on { accent } else { rest.lerp_to_gamma(ui.visuals().strong_text_color(), h) };
     paint(ui.painter(), rect.shrink(if size >= 40.0 { size * 0.22 } else { (size - 18.0) / 2.0 }), name, col);
     if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
 }

@@ -52,7 +52,8 @@ fn row_stack(ui: &mut egui::Ui, pal: crate::theme::Palette, title: &str, sub: Op
 
 /// `.input` (12.5 px inside `.dir-row`): panel fill, line border, radius 10, 8x10 padding.
 fn input(text: &mut String, w: f32) -> egui::TextEdit<'_> {
-    egui::TextEdit::singleline(text).desired_width(w).margin(egui::Margin::symmetric(10, 9)).font(egui::FontId::proportional(12.5))
+    // 38 px tall like the buttons next to it
+    egui::TextEdit::singleline(text).desired_width(w).min_size(Vec2::new(w, 38.0)).vertical_align(egui::Align::Center).margin(egui::Margin::symmetric(10, 0)).font(egui::FontId::proportional(12.5))
 }
 
 fn rule(ui: &mut egui::Ui, pal: crate::theme::Palette) {
@@ -82,20 +83,22 @@ pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, sectio
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             // `.settings-nav`: 170 px column, 12 px right padding, border on the right
+            // wide enough that no tab label wraps
+            let nav_w = sections.iter().map(|(_, _, l)| ui.painter().layout_no_wrap(l.clone(), egui::FontId::proportional(14.0), pal.text).size().x).fold(0.0, f32::max) + 38.0 + 14.0;
+            let nav_w = nav_w.max(158.0);
             let nav = ui.vertical(|ui| {
-                ui.set_width(158.0);
+                ui.set_width(nav_w);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (id, ic, label) in &sections {
                     let on = sec == *id;
-                    let galley = ui.painter().layout(label.clone(), egui::FontId::proportional(14.0), pal.text, 158.0 - 20.0 - 28.0);
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(158.0, (galley.size().y + 16.0).max(36.0)), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(nav_w, 36.0), Sense::click());
                     let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
                     let act = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.15);
                     if hov > 0.0 && !on { ui.painter().rect_filled(rect, 8, pal.hover().gamma_multiply(hov)); }
                     if act > 0.0 { ui.painter().rect_filled(rect, 8, pal.accent.linear_multiply(0.16 * act)); }
                     let col = pal.text2.lerp_to_gamma(pal.text, hov.max(act));
                     icons::paint(ui.painter(), Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.center().y - 9.0), Vec2::splat(18.0)), ic, col);
-                    let g = ui.painter().layout(label.clone(), egui::FontId::proportional(14.0), col, 158.0 - 20.0 - 28.0);
+                    let g = ui.painter().layout_no_wrap(label.clone(), egui::FontId::proportional(14.0), col);
                     ui.painter().galley(Pos2::new(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, col);
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { sec = id; st.recording = None; }
                 }
@@ -107,10 +110,20 @@ pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, sectio
                 // fill to the dialog's padding edge so the scrollbar sits there, not in the middle of empty space
                 let w = ui.available_width();
                 ui.set_width(w);
+                // solid thin bar with no track: 22 px from the controls and 22 px (the dialog margin) from the edge
+                let mut sc = egui::style::ScrollStyle::solid();
+                sc.bar_width = 6.0;
+                sc.bar_inner_margin = 22.0;
+                sc.bar_outer_margin = 0.0;
+                sc.handle_min_length = 40.0;
+                sc.dormant_background_opacity = 0.0;
+                sc.active_background_opacity = 0.0;
+                sc.interact_background_opacity = 0.0;
+                sc.dormant_handle_opacity = 0.6;
+                ui.spacing_mut().scroll = sc;
                 egui::ScrollArea::vertical().id_salt(("settings", sec)).min_scrolled_height(max_h).max_height(max_h).auto_shrink(false).show(ui, |ui| {
-                    // the bar sits midway between the controls' right edge and the dialog edge (22 px margin)
-                    let sc = ui.spacing().scroll;
-                    ui.set_width(w - 22.0 - sc.bar_width - 2.0 * sc.bar_outer_margin);
+                    // same width whether or not the tab is long enough to show the bar
+                    ui.set_width(w - 6.0 - 22.0);
                     match sec {
                         "appearance" => appearance(ui, core, st),
                         "viewer" => viewer(ui, core),
@@ -288,11 +301,13 @@ fn viewer(ui: &mut egui::Ui, core: &mut Core) {
 fn library(ui: &mut egui::Ui, core: &mut Core) {
     let mut dir = core.s_str("exportDir").unwrap_or("").to_string();
     row_w(ui, core.pal, &tr("Export folder"), Some(&tr("Where exports and collages are saved")), 420.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
         if ui::plain(ui, None, &tr("Browse…"), core).clicked() { core.cmds.push(Cmd::PickFolder(Purpose::ExportDir)); }
         if ui.add(input(&mut dir, 260.0)).lost_focus() { core.set_setting("exportDir", json!(dir.clone())); }
     });
     let folders = if core.folders.is_empty() { tr("None") } else { core.folders.join("\n") };
     row(ui, core.pal, &tr("Watched folders"), Some(&folders), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
         if ui::plain(ui, Some("refresh"), &tr("Rescan"), core).clicked() { core.lib.rescan(); }
         if ui::plain(ui, Some("plus"), &tr("Add folder"), core).clicked() { core.cmds.push(Cmd::PickFolder(Purpose::AddFolder)); }
     });
@@ -303,6 +318,7 @@ fn capture(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
     let pal = core.pal;
     let mut dir = core.s_str("screenshotDir").unwrap_or("").to_string();
     row_w(ui, pal, &tr("Save folder"), Some(&tr("Screenshots are saved here in monthly folders and appear under Screenshots")), 420.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
         if ui::plain(ui, None, &tr("Browse…"), core).clicked() { core.cmds.push(Cmd::PickFolder(Purpose::ScreenshotDir)); }
         if ui.add(input(&mut dir, 260.0).hint_text("Pictures\\Captura\\Screenshots")).lost_focus() {
             core.set_setting("screenshotDir", if dir.trim().is_empty() { Value::Null } else { json!(dir.trim()) });
@@ -350,7 +366,8 @@ fn capture(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
         let recording = st.recording.as_deref() == Some(mode);
         row_w(ui, pal, &name, None, 440.0, |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if ui::small(ui, &tr("Default"), core, false).on_hover_text(tr("Restore default")).clicked() { commit = Some(def.to_string()); }
+            // same 38 px height as the key box
+            if ui::plain(ui, None, &tr("Default"), core).on_hover_text(tr("Restore default")).clicked() { commit = Some(def.to_string()); }
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(210.0, 38.0), Sense::click());
             ui.painter().rect_filled(rect, 10, pal.panel);
             ui.painter().rect_stroke(rect, 10, Stroke::new(1.0, if recording { pal.accent } else { pal.line }), egui::StrokeKind::Inside);

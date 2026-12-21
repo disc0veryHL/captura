@@ -405,17 +405,15 @@ impl LibraryUi {
     /// `.nav-head`: small caps title with little icon buttons on the right; returns the clicked button.
     fn nav_head(&mut self, ui: &mut egui::Ui, core: &Core, title: &str, buttons: &[(&str, String)]) -> Option<usize> {
         let pal = core.pal;
-        // 4 px padding around 22 px buttons; with two buttons 2.0 wraps them into a column (the span holds block-level buttons)
-        let stacked = buttons.len() > 1;
-        let h = if stacked { 52.0 } else { 30.0 };
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+        // 4 px padding around 22 px buttons, laid out in one row from the right
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
         let spaced: String = title.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
         // measured against 2.0: its head content sits 2 px lower than the box center
         ui.painter().text(Pos2::new(rect.left() + 10.0, rect.center().y + 2.0), Align2::LEFT_CENTER, spaced, crate::theme::semi(11.0), pal.text3);
         let mut out = None;
         for (i, (ic, tip)) in buttons.iter().enumerate() {
-            let y = if stacked { rect.top() + 6.0 + 22.0 * i as f32 } else { rect.center().y - 9.0 };
-            let br = Rect::from_min_size(Pos2::new(rect.right() - 10.0 - 22.0, y), Vec2::splat(22.0));
+            let x = rect.right() - 10.0 - 22.0 - 24.0 * (buttons.len() - 1 - i) as f32;
+            let br = Rect::from_min_size(Pos2::new(x, rect.center().y - 9.0), Vec2::splat(22.0));
             let r = ui.interact(br, egui::Id::new(("navhead", title, i)), Sense::click());
             let hov = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.12);
             if hov > 0.0 { ui.painter().rect_filled(br, 6, pal.hover().gamma_multiply(hov)); }

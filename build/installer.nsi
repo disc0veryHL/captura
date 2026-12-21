@@ -1,5 +1,5 @@
 ; Captura native installer (NSIS, per-user, no admin). Build:
-;   makensis /DVERSION=2.1.0-beta.1 /DEXE=C:\cap-target\release\captura.exe build\installer.nsi
+;   makensis /DVERSION=2.1.0-beta.2 /DEXE=C:\cap-target\release\captura.exe build\installer.nsi
 ; Installs next to / over the earlier Tauri version (same folder, same uninstall entry).
 !include "MUI2.nsh"
 !include "x64.nsh"

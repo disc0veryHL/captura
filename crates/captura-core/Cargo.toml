@@ -1,6 +1,6 @@
 [package]
 name = "captura-core"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 description = "Captura core: library index, scanning, EXIF, thumbnails, export, screen capture (no UI)"
 edition = "2021"
 license = "MIT"

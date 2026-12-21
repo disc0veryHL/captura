@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "captura"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "arboard",
  "captura-core",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "captura-core"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "chrono",
  "dirs-next",

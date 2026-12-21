@@ -1,6 +1,6 @@
 [package]
 name = "captura"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 description = "Captura — photo library, Picasa-style viewer and screenshot tool (native egui build)"
 edition = "2021"
 license = "MIT"

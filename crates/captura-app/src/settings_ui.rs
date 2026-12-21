@@ -104,9 +104,11 @@ pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, sectio
             let x = ui.cursor().left();
             ui.add_space(18.0);
             ui.vertical(|ui| {
-                ui.set_width(748.0);
+                // fill to the dialog's padding edge so the scrollbar sits there, not in the middle of empty space
+                let w = ui.available_width();
+                ui.set_width(w);
                 egui::ScrollArea::vertical().id_salt(("settings", sec)).min_scrolled_height(max_h).max_height(max_h).auto_shrink(false).show(ui, |ui| {
-                    ui.set_width(748.0 - 14.0);
+                    ui.set_width(w - 14.0);
                     match sec {
                         "appearance" => appearance(ui, core, st),
                         "viewer" => viewer(ui, core),

@@ -212,13 +212,18 @@ pub fn modal(ctx: &egui::Context, pal: crate::theme::Palette, title: &str, width
     let mut close = false;
     egui::Window::new(title).title_bar(false).order(egui::Order::Foreground).collapsible(false).resizable(false)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0]).min_width(width).max_width(width).frame(egui::Frame::window(&ctx.style()).fill(pal.panel).corner_radius(18).inner_margin(egui::Margin { left: 22, right: 22, top: 14, bottom: 18 })).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(title).font(crate::theme::semi(18.0)));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::button(ui, "close", 34.0, "", false, pal.accent).clicked() { close = true; }
-                });
-            });
-            ui.add_space(6.0);
+            let t = ui.label(egui::RichText::new(title).font(crate::theme::semi(18.0)));
+            // the × glyph mirrors the title: as far from the right edge as the title is from the left, centred on the title line
+            let icon = Rect::from_center_size(egui::pos2(ui.max_rect().right() - 6.0, t.rect.center().y), Vec2::splat(18.0));
+            // the drawn × fills ~2/3 of its box, so the box sits 3 px into the margin to put the stroke on the 22 px line
+            let hit = icon.expand(7.0);
+            let r = ui.interact(hit, ui.id().with("modal_close"), Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.15);
+            if hov > 0.0 { ui.painter().rect_filled(hit, 8, pal.hover().gamma_multiply(hov)); }
+            icons::paint(ui.painter(), icon, "close", pal.text2.lerp_to_gamma(pal.text, hov));
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { close = true; }
+            // the old 34 px button row set the gap under the title; keep the body where it was
+            ui.add_space(6.0 + (34.0 - t.rect.height()).max(0.0));
             add(ui);
         });
     if close { open = false; }

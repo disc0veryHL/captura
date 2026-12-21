@@ -54,6 +54,9 @@ pub struct Viewer {
     last_move: Instant,
     /// smoothed filmstrip centre (fractional photo index) so the strip glides when the photo changes
     film_pos: f32,
+    /// filmstrip scrub: velocity in photos per second (fling), and whether the strip is being dragged
+    film_vel: f32,
+    film_drag: bool,
     last_wheel: Instant,
     ed: Option<Editor>,
     confirm_delete: bool,
@@ -67,7 +70,7 @@ impl Viewer {
     pub fn new(id: u64, list: Vec<Photo>, index: usize, standalone: bool, folder: String, in_library: bool) -> Viewer {
         Viewer {
             id, index: index.min(list.len().saturating_sub(1)), list, standalone, folder, in_library, want_edit: false, fullscreen: None, zoom: None, pan: Vec2::ZERO,
-            info: false, last_move: Instant::now(), film_pos: f32::NAN, last_wheel: Instant::now(), ed: None, confirm_delete: false, started: false, shown_scale: 1.0, more_open: false,
+            info: false, last_move: Instant::now(), film_pos: f32::NAN, film_vel: 0.0, film_drag: false, last_wheel: Instant::now(), ed: None, confirm_delete: false, started: false, shown_scale: 1.0, more_open: false,
         }
     }
 
@@ -331,21 +334,55 @@ impl Viewer {
     /// `.pv-film`: 62 px cards with a white border; ±1 sit 92 px out, the rest 58 px apart, turned away (3D) or flat.
     fn filmstrip(&mut self, ui: &mut egui::Ui, core: &mut Core, film: Rect) {
         let n = self.list.len() as isize;
+        if n == 0 { return; }
+        let flat = core.s_str("filmstrip") == Some("flat");
         let target = self.index as f32;
         if self.film_pos.is_nan() { self.film_pos = target; }
-        let diff = target - self.film_pos;
-        if diff.abs() > 0.002 {
-            let dt = ui.ctx().input(|i| i.stable_dt).min(0.05);
-            self.film_pos += diff * (1.0 - (-12.0 * dt).exp());
+        let dt = ui.ctx().input(|i| i.stable_dt).min(0.05);
+        // drag anywhere on the strip to scrub, iPhone-style: the strip follows the finger and the photo follows the strip,
+        // a fling keeps it coasting and it settles on the nearest photo
+        let strip = ui.interact(film, egui::Id::new("film-strip"), Sense::click_and_drag());
+        let step = if flat { 80.0 } else { 64.0 };
+        let last = (n - 1) as f32;
+        if strip.drag_started() { self.film_drag = true; self.film_vel = 0.0; }
+        if self.film_drag && strip.dragged() {
+            let dx = strip.drag_delta().x;
+            let d = -dx / step;
+            self.film_pos = (self.film_pos + d).clamp(-0.4, last + 0.4);
+            if dt > 0.0 { self.film_vel = self.film_vel * 0.6 + (d / dt) * 0.4; }
             ui.ctx().request_repaint();
-        } else { self.film_pos = target; }
-        let flat = core.s_str("filmstrip") == Some("flat");
+        }
+        if strip.drag_stopped() {
+            self.film_drag = false;
+            // a fling below ~2 photos/s is just a release
+            if self.film_vel.abs() < 2.0 { self.film_vel = 0.0; }
+        }
+        if !self.film_drag && self.film_vel != 0.0 {
+            self.film_pos += self.film_vel * dt;
+            self.film_vel *= (-3.5 * dt).exp();
+            if self.film_pos <= 0.0 || self.film_pos >= last { self.film_pos = self.film_pos.clamp(0.0, last); self.film_vel = 0.0; }
+            if self.film_vel.abs() < 1.5 { self.film_vel = 0.0; }
+            ui.ctx().request_repaint();
+        }
+        if self.film_drag || self.film_vel != 0.0 {
+            // the shown photo tracks the strip
+            let i = self.film_pos.round().clamp(0.0, last) as isize;
+            if i != self.index as isize { self.go(i); }
+        } else {
+            let diff = target - self.film_pos;
+            if diff.abs() > 0.002 {
+                self.film_pos += diff * (1.0 - (-12.0 * dt).exp());
+                ui.ctx().request_repaint();
+            } else { self.film_pos = target; }
+        }
         let cx = film.center().x;
         let c0 = self.film_pos.round() as isize;
         // far cards first so the centre one is painted on top
         let mut order: Vec<isize> = ((c0 - 9)..=(c0 + 9)).filter(|i| *i >= 0 && *i < n).collect();
         order.sort_by(|a, b| (*b as f32 - self.film_pos).abs().partial_cmp(&(*a as f32 - self.film_pos).abs()).unwrap());
         let painter = ui.painter().with_clip_rect(film.expand2(Vec2::new(0.0, 40.0)));
+        // painted far to near, so the last card under the pointer is the one on top
+        let mut hits: Vec<(isize, Rect)> = Vec::new();
         for i in order {
             let o = i as f32 - self.film_pos;
             let a = o.abs();
@@ -370,14 +407,15 @@ impl Viewer {
             let tilt = h * 0.5 * (ry.sin() * w / 700.0);
             let (lt, rt) = if o < 0.0 { (tilt, 0.0) } else { (0.0, tilt) };
             let quad = [Pos2::new(r.left(), r.top() + lt), Pos2::new(r.right(), r.top() + rt), Pos2::new(r.right(), r.bottom() - rt), Pos2::new(r.left(), r.bottom() - lt)];
-            let id = egui::Id::new(("film", i));
-            let resp = ui.interact(r, id, Sense::click()).on_hover_text(&ph.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+            hits.push((i, r));
             let cur = i == self.index as isize;
-            // border: 2 px white (.85), current one white with an accent ring
-            let b = 2.0;
-            let outer = [quad[0] + Vec2::new(-b, -b), quad[1] + Vec2::new(b, -b), quad[2] + Vec2::new(b, b), quad[3] + Vec2::new(-b, b)];
-            if cur { painter.add(egui::Shape::convex_polygon(vec![outer[0] + Vec2::new(-2.0, -2.0), outer[1] + Vec2::new(2.0, -2.0), outer[2] + Vec2::new(2.0, 2.0), outer[3] + Vec2::new(-2.0, 2.0)], Color32::from_rgb(0x5b, 0x6b, 0xff).gamma_multiply(alpha), Stroke::NONE)); }
-            painter.add(egui::Shape::convex_polygon(outer.to_vec(), Color32::from_white_alpha(if cur { 255 } else { 217 }).gamma_multiply(alpha), Stroke::NONE));
+            // no frame: only the current card gets a thin accent ring
+            let b: f32 = 0.0;
+            if cur {
+                let g = 2.0;
+                let ring = vec![quad[0] + Vec2::new(-g, -g), quad[1] + Vec2::new(g, -g), quad[2] + Vec2::new(g, g), quad[3] + Vec2::new(-g, g)];
+                painter.add(egui::Shape::convex_polygon(ring, core.pal.accent.gamma_multiply(alpha), Stroke::NONE));
+            }
             painter.add(egui::Shape::convex_polygon(quad.to_vec(), Color32::from_rgb(0x1c, 0x1d, 0x22).gamma_multiply(alpha), Stroke::NONE));
             if let Some((tid, sz)) = core.imgs.thumb(&ph).map(|t| (t.id(), t.size_vec2())) {
                 let (ta, ra) = (sz.x / sz.y, w / h);
@@ -400,7 +438,13 @@ impl Viewer {
                 m.indices.extend([0, 1, 2, 0, 2, 3]);
                 painter.add(egui::Shape::mesh(m));
             }
-            if resp.clicked() { self.go(i); }
+        }
+        let under = strip.hover_pos().and_then(|p| hits.iter().rev().find(|(_, r)| r.contains(p)).copied());
+        if let Some((i, _)) = under {
+            let name = self.list[i as usize].name.clone();
+            let strip = strip.on_hover_cursor(if self.film_drag { egui::CursorIcon::Grabbing } else { egui::CursorIcon::PointingHand });
+            if !self.film_drag && self.film_vel == 0.0 { strip.clone().on_hover_text(name); }
+            if strip.clicked() { self.film_vel = 0.0; self.go(i); }
         }
     }
 
@@ -743,45 +787,29 @@ fn pv_btn(ui: &mut egui::Ui, r: Rect, ic: &str, tip: &str, kind: Kind, on: bool)
 fn pv_btn_resp(ui: &mut egui::Ui, r: Rect, ic: &str, tip: &str, kind: Kind, on: bool) -> egui::Response {
     let resp = ui.interact(r, egui::Id::new(("pvb", ic)), Sense::click());
     let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
-    let press = if resp.is_pointer_button_down_on() { 0.93 } else { 1.0 };
+    let down = resp.is_pointer_button_down_on();
+    let press = if down { 0.94 } else { 1.0 };
     let c = r.center();
     let rad = r.width() / 2.0 * press;
-    let (top, bot, top_h, bot_h, border) = match kind {
-        Kind::Nav => ((0x5b, 0x6b, 0xff), (0x3e, 0x4b, 0xd8), (0x6d, 0x7b, 0xff), (0x4a, 0x57, 0xe6), 64u8),
-        Kind::Small => ((0x3a, 0x3d, 0x45), (0x24, 0x26, 0x2c), (0x4b, 0x4f, 0x59), (0x2e, 0x31, 0x38), 36u8),
-    };
-    let mix = |a: (u8, u8, u8), b: (u8, u8, u8)| Color32::from_rgb(a.0, a.1, a.2).lerp_to_gamma(Color32::from_rgb(b.0, b.1, b.2), hov);
-    let (ct, cb) = (mix(top, top_h), mix(bot, bot_h));
     let p = ui.painter();
-    p.circle_filled(c + Vec2::new(0.0, 2.0), rad + 1.0, Color32::from_black_alpha(70)); // drop shadow
-    // gradient disc: a fan whose vertex colours follow y
-    let mut m = egui::Mesh::default();
-    m.colored_vertex(c, ct.lerp_to_gamma(cb, 0.5));
-    let n = 40;
-    for k in 0..=n {
-        let a = k as f32 / n as f32 * std::f32::consts::TAU;
-        let q = c + Vec2::new(a.cos(), a.sin()) * rad;
-        m.colored_vertex(q, ct.lerp_to_gamma(cb, ((q.y - (c.y - rad)) / (2.0 * rad)).clamp(0.0, 1.0)));
-        if k > 0 { m.add_triangle(0, k, k + 1); }
-    }
-    p.add(egui::Shape::mesh(m));
-    p.circle_stroke(c, rad - 0.5, Stroke::new(1.0, Color32::from_white_alpha(border)));
-    // inset highlight along the top
-    p.add(egui::Shape::Path(egui::epaint::PathShape::line((0..=12).map(|k| { let a = std::f32::consts::PI * (1.2 + 0.6 * k as f32 / 12.0); c + Vec2::new(a.cos(), a.sin()) * (rad - 1.5) }).collect(), Stroke::new(1.0, Color32::from_white_alpha(30)))));
-    let col = if on { Color32::from_rgb(0xff, 0xc9, 0x4d) } else { Color32::from_rgb(0xf2, 0xf2, 0xf4) };
+    // minimal: a flat translucent disc that only brightens on hover; nav arrows get a faint fill so they read as primary
+    let base = if kind == Kind::Nav { 22.0 } else { 0.0 };
+    let a = base + 26.0 * hov + if down { 14.0 } else { 0.0 };
+    if a > 0.0 { p.circle_filled(c, rad, Color32::from_white_alpha(a as u8)); }
+    let col = if on { Color32::from_rgb(0xff, 0xc9, 0x4d) } else { Color32::from_rgb(0xe8, 0xe9, 0xee).lerp_to_gamma(Color32::WHITE, hov) };
     match ic {
-        "1:1" => { p.text(c, Align2::CENTER_CENTER, "1:1", crate::theme::semi(11.0), col); }
+        "1:1" => { p.text(c, Align2::CENTER_CENTER, "1:1", FontId::proportional(11.5), col); }
         "zoomout" => {
             let s = 18.0 * press / 24.0; let o = c - Vec2::splat(12.0 * s);
             let pt = |x: f32, y: f32| o + Vec2::new(x, y) * s;
-            p.circle_stroke(pt(11.0, 11.0), 7.0 * s, Stroke::new(2.0 * s, col));
-            p.line_segment([pt(20.0, 20.0), pt(16.5, 16.5)], Stroke::new(2.0 * s, col));
-            p.line_segment([pt(8.0, 11.0), pt(14.0, 11.0)], Stroke::new(2.0 * s, col));
+            p.circle_stroke(pt(11.0, 11.0), 7.0 * s, Stroke::new(1.5 * s, col));
+            p.line_segment([pt(20.0, 20.0), pt(16.5, 16.5)], Stroke::new(1.5 * s, col));
+            p.line_segment([pt(8.0, 11.0), pt(14.0, 11.0)], Stroke::new(1.5 * s, col));
         }
         _ => {
             let sz = if kind == Kind::Nav { 22.0 } else { 18.0 } * press;
             let ir = Rect::from_center_size(c, Vec2::splat(sz));
-            if on && ic == "star" { icons::paint_filled(p, ir, ic, col); } else { icons::paint(p, ir, ic, col); }
+            if on && ic == "star" { icons::paint_filled(p, ir, ic, col); } else { icons::paint_w(p, ir, ic, col, 1.5); }
         }
     }
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)

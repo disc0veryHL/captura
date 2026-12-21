@@ -219,8 +219,10 @@ pub fn modal(ctx: &egui::Context, pal: crate::theme::Palette, title: &str, width
             let hit = icon.expand(7.0);
             let r = ui.interact(hit, ui.id().with("modal_close"), Sense::click());
             let hov = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.15);
-            if hov > 0.0 { ui.painter().rect_filled(hit, 8, pal.hover().gamma_multiply(hov)); }
-            icons::paint(ui.painter(), icon, "close", pal.text2.lerp_to_gamma(pal.text, hov));
+            // the hover square reaches into the dialog margin: paint on the layer, not the clipped content
+            let lp = ui.ctx().layer_painter(ui.layer_id());
+            if hov > 0.0 { lp.rect_filled(hit, 8, pal.hover().gamma_multiply(hov)); }
+            icons::paint(&lp, icon, "close", pal.text2.lerp_to_gamma(pal.text, hov));
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { close = true; }
             // the old 34 px button row set the gap under the title; keep the body where it was
             ui.add_space(6.0 + (34.0 - t.rect.height()).max(0.0));

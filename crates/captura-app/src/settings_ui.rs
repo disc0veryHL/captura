@@ -102,6 +102,19 @@ pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, sectio
                     ui.painter().galley(Pos2::new(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, col);
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { sec = id; st.recording = None; }
                 }
+                // "Star on GitHub" pinned to the bottom of the column
+                let used = ui.min_rect().height();
+                ui.add_space((max_h - used - 36.0).max(12.0));
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(nav_w, 36.0), Sense::click());
+                let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+                ui.painter().rect_filled(rect, 8, pal.panel2.lerp_to_gamma(pal.hover(), hov));
+                ui.painter().rect_stroke(rect, 8, Stroke::new(1.0, pal.line.lerp_to_gamma(pal.star, hov * 0.6)), egui::StrokeKind::Inside);
+                icons::paint_filled(ui.painter(), Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.center().y - 9.0), Vec2::splat(18.0)), "star", pal.star);
+                let g = ui.painter().layout(tr("Star on GitHub"), egui::FontId::proportional(13.0), pal.text, nav_w - 46.0);
+                ui.painter().galley(Pos2::new(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, pal.text);
+                if resp.on_hover_text("github.com/disc0veryHL/captura").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    crate::update::open_page("https://github.com/disc0veryHL/captura/");
+                }
             });
             ui.add_space(12.0);
             let x = ui.cursor().left();
@@ -220,7 +233,8 @@ fn appearance(ui: &mut egui::Ui, core: &mut Core, st: &mut SettingsState) {
                 let a = ui.ctx().animate_bool_with_time(resp.id, on, 0.15);
                 let hv = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
                 ui.painter().rect_filled(rect, 12, pal.panel2);
-                if a > 0.0 { ui.painter().rect_stroke(rect.expand(1.5 * a), 13, Stroke::new(3.0 * a, pal.accent.linear_multiply(0.25)), egui::StrokeKind::Outside); }
+                // the glow sits outside the card: widen the clip sideways so the left column is not cut
+                if a > 0.0 { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(6.0, 0.0))).rect_stroke(rect.expand(1.5 * a), 13, Stroke::new(3.0 * a, pal.accent.linear_multiply(0.25)), egui::StrokeKind::Outside); }
                 ui.painter().rect_stroke(rect, 12, Stroke::new(1.0, pal.line.lerp_to_gamma(if on { pal.accent } else { pal.text3 }, if on { a } else { hv * 0.6 })), egui::StrokeKind::Inside);
                 let widths: [f32; 3] = if *id == "justified" { [18.0, 32.0, 24.0] } else { [24.0, 24.0, 24.0] };
                 let total: f32 = widths.iter().sum::<f32>() + 8.0;

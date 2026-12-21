@@ -55,12 +55,15 @@ fn table() -> &'static HashMap<&'static str, Vec<Prim>> {
 }
 
 /// Draw icon `name` into `rect` (stroke scales with size; 1.8 on a 24 px grid like the CSS).
-pub fn paint(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) {
+pub fn paint(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) { paint_w(painter, rect, name, color, 1.8) }
+
+/// Same as `paint` with a custom stroke width (on the 24 px grid).
+pub fn paint_w(painter: &egui::Painter, rect: Rect, name: &str, color: Color32, width: f32) {
     let Some(prims) = table().get(name) else { return };
     let k = rect.width().min(rect.height()) / 24.0;
     let origin = rect.center() - egui::vec2(12.0 * k, 12.0 * k);
     let map = |p: &(f32, f32)| Pos2::new(origin.x + p.0 * k, origin.y + p.1 * k);
-    let stroke = Stroke::new((1.8 * k).max(1.0), color);
+    let stroke = Stroke::new((width * k).max(1.0), color);
     for prim in prims {
         match prim {
             Prim::Path(subs) => for s in subs {

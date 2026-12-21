@@ -108,7 +108,9 @@ pub fn show(ctx: &egui::Context, core: &mut Core, st: &mut SettingsState, sectio
                 let w = ui.available_width();
                 ui.set_width(w);
                 egui::ScrollArea::vertical().id_salt(("settings", sec)).min_scrolled_height(max_h).max_height(max_h).auto_shrink(false).show(ui, |ui| {
-                    ui.set_width(w - 14.0);
+                    // the bar sits midway between the controls' right edge and the dialog edge (22 px margin)
+                    let sc = ui.spacing().scroll;
+                    ui.set_width(w - 22.0 - sc.bar_width - 2.0 * sc.bar_outer_margin);
                     match sec {
                         "appearance" => appearance(ui, core, st),
                         "viewer" => viewer(ui, core),

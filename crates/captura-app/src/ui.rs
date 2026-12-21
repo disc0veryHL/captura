@@ -41,12 +41,14 @@ pub fn seg2<T: PartialEq + Copy>(ui: &mut Ui, cur: T, items: &[(T, String)], pal
     let mut out = None;
     egui::Frame::new().fill(pal.panel2).stroke(Stroke::new(1.0, pal.line)).corner_radius(10).inner_margin(3).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        // explicit LTR: rows place their controls right-to-left, which would reverse the segments
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            for (v, label) in items {
+        // explicit LTR at the exact content width: rows place controls right-to-left (which would reverse the segments),
+        // and a plain with_layout would stretch the frame over all the free width
+        let widths: Vec<f32> = items.iter().map(|(_, l)| ui.painter().layout_no_wrap(l.clone(), FontId::proportional(14.0), pal.text).size().x + 24.0).collect();
+        let total = widths.iter().sum::<f32>() + 2.0 * (items.len().saturating_sub(1)) as f32;
+        ui.allocate_ui_with_layout(Vec2::new(total, 29.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            for ((v, label), w) in items.iter().zip(&widths) {
                 let on = *v == cur;
-                let galley = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.0), pal.text);
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 24.0, 29.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(*w, 29.0), Sense::click());
                 let a = ui.ctx().animate_bool_with_time(resp.id, on, 0.15);
                 if a > 0.0 {
                     ui.painter().rect_filled(rect.translate(Vec2::new(0.0, 1.0)), 8, Color32::from_black_alpha((50.0 * a) as u8));

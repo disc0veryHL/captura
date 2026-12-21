@@ -300,6 +300,7 @@ impl Host {
                         ctx.request_repaint();
                     });
                 }
+                Cmd::HotkeysOff => self.unregister_hotkeys(),
                 Cmd::ReapplyHotkeys => { self.register_hotkeys(); self.build_tray(); }
                 Cmd::SetLanguage => self.build_tray(),
                 Cmd::SetAutostart(on) => crate::clip::set_autostart(on),

@@ -52,6 +52,8 @@ pub struct Viewer {
     pan: Vec2,
     info: bool,
     last_move: Instant,
+    /// smoothed filmstrip centre (fractional photo index) so the strip glides when the photo changes
+    film_pos: f32,
     last_wheel: Instant,
     ed: Option<Editor>,
     confirm_delete: bool,
@@ -62,7 +64,7 @@ impl Viewer {
     pub fn new(id: u64, list: Vec<Photo>, index: usize, standalone: bool, folder: String, in_library: bool) -> Viewer {
         Viewer {
             id, index: index.min(list.len().saturating_sub(1)), list, standalone, folder, in_library, want_edit: false, fullscreen: None, zoom: None, pan: Vec2::ZERO,
-            info: false, last_move: Instant::now(), last_wheel: Instant::now(), ed: None, confirm_delete: false, started: false,
+            info: false, last_move: Instant::now(), film_pos: f32::NAN, last_wheel: Instant::now(), ed: None, confirm_delete: false, started: false,
         }
     }
 
@@ -108,7 +110,7 @@ impl Viewer {
         let bar_visible = !auto_hide || editing || self.last_move.elapsed() < Duration::from_millis(2600) || self.info;
         if !bar_visible { ctx.set_cursor_icon(egui::CursorIcon::None); } else if auto_hide { ctx.request_repaint_after(Duration::from_millis(400)); }
         if !self.keys(ctx, core, &p) { return false; }
-        let opacity = (core.s_f64("viewerOpacity", 100.0) / 100.0) as f32;
+        let opacity = core.viewer_opacity();
         let backdrop = Color32::from_rgba_unmultiplied(8, 9, 12, 255).gamma_multiply(0.45 + 0.55 * opacity);
         // side panels first so the image gets the rest
         if editing {
@@ -273,7 +275,7 @@ impl Viewer {
             icons::paint(ui.painter(), Rect::from_center_size(c, Vec2::splat(24.0)), ic, Color32::WHITE);
             if resp.clicked() { self.go(self.index as isize + dir); }
         }
-        // filmstrip (flat; the old app's 3D look is not reproduced)
+        // filmstrip: glides to the current photo; items shrink, dim and tilt with their distance from the centre
         if !editing {
             let n = self.list.len() as isize;
             let h = 64.0;
@@ -281,36 +283,50 @@ impl Viewer {
             let strip = Rect::from_min_max(Pos2::new(area.left(), y - 10.0), area.max);
             ui.painter().rect_filled(strip, 0, Color32::from_black_alpha(90));
             let cx = area.center().x;
-            for d in -9isize..=9 {
-                let i = self.index as isize + d;
+            let target = self.index as f32;
+            if self.film_pos.is_nan() { self.film_pos = target; }
+            let diff = target - self.film_pos;
+            if diff.abs() > 0.002 {
+                let dt = ui.ctx().input(|i| i.stable_dt).min(0.05);
+                self.film_pos += diff * (1.0 - (-14.0 * dt).exp());
+                ui.ctx().request_repaint();
+            } else { self.film_pos = target; }
+            let three = core.s_str("filmstrip").unwrap_or("3d") == "3d";
+            let c0 = self.film_pos.round() as isize;
+            for i in (c0 - 11)..=(c0 + 11) {
                 if i < 0 || i >= n { continue; }
+                let off = i as f32 - self.film_pos;
+                let near = (1.0 - off.abs()).clamp(0.0, 1.0); // 1 at the centre, 0 one slot away
                 let ph = self.list[i as usize].clone();
                 let w = h * (ph.w.max(1) as f32 / ph.h.max(1) as f32).clamp(0.6, 1.8);
-                let r = Rect::from_center_size(Pos2::new(cx + d as f32 * (h * 1.15), y + h / 2.0), Vec2::new(w, h * if d == 0 { 1.0 } else { 0.86 }));
+                let r = Rect::from_center_size(Pos2::new(cx + off * (h * 1.15), y + h / 2.0), Vec2::new(w, h * (0.86 + 0.14 * near)));
                 if r.right() < area.left() || r.left() > area.right() { continue; }
-                let resp = ui.interact(r, egui::Id::new(("film", i)), Sense::click());
-                let three_d = core.s_str("filmstrip").unwrap_or("3d") == "3d" && d != 0;
-                // 3D look: the side far from the centre is shorter, like a card turned away
-                let far = (0.07 * d.abs().min(4) as f32).min(0.3);
-                if !three_d { ui.painter().rect_filled(r, 4, pal.tile); }
-                if let Some((id, sz)) = core.imgs.thumb(&ph).map(|t| (t.id(), t.size_vec2())) {
+                let id = egui::Id::new(("film", i));
+                let resp = ui.interact(r, id, Sense::click());
+                let hov = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
+                let edge = (1.0 - ((off.abs() - 8.0) / 3.0)).clamp(0.0, 1.0); // fade out at the far ends
+                let r = r.translate(Vec2::new(0.0, -3.0 * hov));
+                if !three { ui.painter().rect_filled(r, 4, pal.tile.gamma_multiply(edge)); }
+                if let Some((tid, sz)) = core.imgs.thumb(&ph).map(|t| (t.id(), t.size_vec2())) {
                     let (ta, ra) = (sz.x / sz.y, r.width() / r.height());
                     let uv = if ta > ra { let k = ra / ta; Rect::from_min_max(Pos2::new(0.5 - k / 2.0, 0.0), Pos2::new(0.5 + k / 2.0, 1.0)) } else { let k = ta / ra; Rect::from_min_max(Pos2::new(0.0, 0.5 - k / 2.0), Pos2::new(1.0, 0.5 + k / 2.0)) };
-                    let tint = if d == 0 { Color32::WHITE } else { Color32::from_gray(170) };
-                    if three_d {
-                        
-                        let (l, rt) = if d < 0 { (r.height() * far, 0.0) } else { (0.0, r.height() * far) };
-                        let mut m = egui::Mesh::with_texture(id);
-                        let dim = Color32::from_gray(150);
+                    let bright = (150.0 + 105.0 * near.max(hov * 0.8)) as u8;
+                    let col = Color32::from_gray(bright).gamma_multiply(edge);
+                    if three {
+                        // the side far from the centre is shorter, like a card turned away
+                        let far = (0.07 * off.abs().min(4.0)).min(0.3) * (1.0 - near * 0.0);
+                        let tilt = r.height() * far * (1.0 - near);
+                        let (l, rt) = if off < 0.0 { (tilt, 0.0) } else { (0.0, tilt) };
+                        let mut m = egui::Mesh::with_texture(tid);
                         let pts = [(Pos2::new(r.left(), r.top() + l), uv.left_top()), (Pos2::new(r.right(), r.top() + rt), uv.right_top()), (Pos2::new(r.right(), r.bottom() - rt), uv.right_bottom()), (Pos2::new(r.left(), r.bottom() - l), uv.left_bottom())];
-                        for (p, t) in pts { m.vertices.push(egui::epaint::Vertex { pos: p, uv: t, color: dim }); }
+                        for (p, t) in pts { m.vertices.push(egui::epaint::Vertex { pos: p, uv: t, color: col }); }
                         m.indices.extend([0, 1, 2, 0, 2, 3]);
                         ui.painter().add(egui::Shape::mesh(m));
                     } else {
-                        ui.painter().add(egui::epaint::RectShape::filled(r, 4, tint).with_texture(id, uv));
+                        ui.painter().add(egui::epaint::RectShape::filled(r, 4, col).with_texture(tid, uv));
                     }
                 }
-                if d == 0 { ui.painter().rect_stroke(r.expand(1.0), 4, Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside); }
+                if near > 0.0 { ui.painter().rect_stroke(r.expand(1.0), 4, Stroke::new(2.0, pal.accent.gamma_multiply(near)), egui::StrokeKind::Outside); }
                 if resp.clicked() { self.go(i); }
             }
         }

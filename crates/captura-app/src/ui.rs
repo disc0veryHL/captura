@@ -10,6 +10,8 @@ pub fn paint_toasts(ctx: &egui::Context, core: &mut Core) {
     let mut run: Option<usize> = None;
     egui::Area::new(egui::Id::new("toasts")).order(egui::Order::Tooltip).anchor(Align2::CENTER_BOTTOM, [0.0, -78.0]).interactable(true).show(ctx, |ui| {
         for (i, t) in core.toasts.iter().enumerate() {
+            let a = ui.ctx().animate_bool_with_time(egui::Id::new(("toast_a", &t.text)), true, 0.2);
+            ui.set_opacity(a);
             egui::Frame::new().fill(core.pal.panel2).stroke(Stroke::new(1.0, core.pal.line2)).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(&t.text);
@@ -25,12 +27,37 @@ pub fn paint_toasts(ctx: &egui::Context, core: &mut Core) {
 pub fn switch(ui: &mut Ui, on: &mut bool, accent: Color32) -> egui::Response {
     let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(40.0, 22.0), Sense::click());
     if resp.clicked() { *on = !*on; resp.mark_changed(); }
-    let t = ui.ctx().animate_bool(resp.id, *on);
-    let bg = if *on { accent } else { ui.visuals().widgets.inactive.bg_fill.gamma_multiply(1.4) };
-    ui.painter().rect_filled(rect, CornerRadius::same(11), bg.lerp_to_gamma(accent, t * 0.0));
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.15);
+    // off colour = the old `--line-2`; ui.visuals has no handle on the palette here, so derive it
+    let off = if ui.visuals().dark_mode { Color32::from_rgb(0x32, 0x37, 0x45) } else { Color32::from_rgb(0xcd, 0xd1, 0xdc) };
+    ui.painter().rect_filled(rect, CornerRadius::same(11), off.lerp_to_gamma(accent, t));
     let x = rect.left() + 11.0 + t * 18.0;
     ui.painter().circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
-    resp
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Segmented control in the settings style: bordered track, raised active segment.
+pub fn seg2<T: PartialEq + Copy>(ui: &mut Ui, cur: T, items: &[(T, String)], pal: crate::theme::Palette) -> Option<T> {
+    let mut out = None;
+    egui::Frame::new().fill(pal.panel2).stroke(Stroke::new(1.0, pal.line)).corner_radius(10).inner_margin(3).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.horizontal(|ui| {
+            for (v, label) in items {
+                let on = *v == cur;
+                let galley = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.0), pal.text);
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 24.0, 28.0), Sense::click());
+                let a = ui.ctx().animate_bool_with_time(resp.id, on, 0.15);
+                if a > 0.0 {
+                    ui.painter().rect_filled(rect.translate(Vec2::new(0.0, 1.0)), 8, Color32::from_black_alpha((50.0 * a) as u8));
+                    ui.painter().rect_filled(rect, 8, pal.panel.gamma_multiply(a));
+                }
+                let col = if on { pal.text } else if resp.hovered() { pal.text } else { pal.text2 };
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), col);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on { out = Some(*v); }
+            }
+        });
+    });
+    out
 }
 
 /// Segmented control; returns the chosen value when it changed.
@@ -58,14 +85,15 @@ pub fn primary(ui: &mut Ui, icon: Option<&str>, text: &str, core: &Core) -> egui
 }
 
 pub fn button_styled(ui: &mut Ui, icon: Option<&str>, text: &str, fill: Color32, ink: Color32, border: Option<Color32>) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(13.5), ink);
-    let iw = if icon.is_some() { 22.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 26.0 + iw, 32.0), Sense::click());
-    let fill = if resp.hovered() { fill.gamma_multiply(1.08) } else { fill };
-    ui.painter().rect_filled(rect, 9, fill);
-    if let Some(b) = border { ui.painter().rect_stroke(rect, 9, Stroke::new(1.0, b), egui::StrokeKind::Inside); }
-    let mut x = rect.left() + 13.0;
-    if let Some(ic) = icon { icons::paint(ui.painter(), Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), Vec2::splat(16.0)), ic, ink); x += 22.0; }
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(14.0), ink);
+    let iw = if icon.is_some() { 26.0 } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28.0 + iw, 34.0), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let fill = fill.gamma_multiply(1.0 + 0.08 * hov);
+    ui.painter().rect_filled(rect, 10, fill);
+    if let Some(b) = border { ui.painter().rect_stroke(rect, 10, Stroke::new(1.0, b), egui::StrokeKind::Inside); }
+    let mut x = rect.left() + 14.0;
+    if let Some(ic) = icon { icons::paint(ui.painter(), Rect::from_min_size(egui::pos2(x, rect.center().y - 9.0), Vec2::splat(18.0)), ic, ink); x += 26.0; }
     ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, ink);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -79,8 +107,44 @@ pub fn danger(ui: &mut Ui, text: &str, core: &Core) -> egui::Response {
     button_styled(ui, None, text, core.pal.danger.linear_multiply(0.2), core.pal.danger, Some(core.pal.danger.linear_multiply(0.5)))
 }
 
+/// Small caps heading (11 px, semibold, wide tracking like the CSS `letter-spacing: .08em`).
 pub fn section_label(ui: &mut Ui, text: &str, core: &Core) {
-    ui.label(egui::RichText::new(text.to_uppercase()).size(11.0).strong().color(core.pal.text3));
+    let spaced: String = text.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
+    ui.label(egui::RichText::new(spaced).font(crate::theme::semi(11.0)).color(core.pal.text3));
+}
+
+/// Thin slider like the old topbar one: 4 px track, white thumb that grows while dragged.
+pub fn slider_thin(ui: &mut Ui, v: &mut f32, lo: f32, hi: f32, step: f32, pal: crate::theme::Palette) -> egui::Response {
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(110.0, 22.0), Sense::click_and_drag());
+    if let Some(p) = resp.interact_pointer_pos() {
+        if resp.dragged() || resp.clicked() {
+            let t = ((p.x - rect.left() - 8.0) / (rect.width() - 16.0)).clamp(0.0, 1.0);
+            let nv = ((lo + t * (hi - lo)) / step).round() * step;
+            if (nv - *v).abs() > f32::EPSILON { *v = nv.clamp(lo, hi); resp.mark_changed(); }
+        }
+    }
+    let t = ((*v - lo) / (hi - lo)).clamp(0.0, 1.0);
+    let y = rect.center().y;
+    ui.painter().rect_filled(Rect::from_min_max(egui::pos2(rect.left(), y - 2.0), egui::pos2(rect.right(), y + 2.0)), 2, pal.line2);
+    let x = rect.left() + 8.0 + t * (rect.width() - 16.0);
+    let grow = ui.ctx().animate_bool_with_time(resp.id, resp.dragged(), 0.1);
+    ui.painter().circle_filled(egui::pos2(x, y + 1.0), 8.0 * (1.0 + 0.2 * grow), Color32::from_black_alpha(70));
+    ui.painter().circle_filled(egui::pos2(x, y), 8.0 * (1.0 + 0.2 * grow), Color32::WHITE);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Pill-shaped search field with a leading magnifier; the border lights up on focus.
+pub fn search_box(ui: &mut Ui, text: &mut String, hint: &str, id: egui::Id, width: f32, pal: crate::theme::Palette) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::hover());
+    let focused = ui.memory(|m| m.has_focus(id));
+    let f = ui.ctx().animate_bool_with_time(id.with("glow"), focused, 0.15);
+    if f > 0.0 { ui.painter().rect_stroke(rect.expand(2.0 * f), 22, Stroke::new(4.0 * f, pal.accent.linear_multiply(0.2 * f)), egui::StrokeKind::Middle); }
+    ui.painter().rect_filled(rect, 20, pal.panel);
+    ui.painter().rect_stroke(rect, 20, Stroke::new(1.0, pal.line.lerp_to_gamma(pal.accent, f)), egui::StrokeKind::Inside);
+    icons::paint(ui.painter(), Rect::from_min_size(rect.min + Vec2::new(12.0, 11.0), Vec2::splat(18.0)), "search", pal.text3);
+    let inner = Rect::from_min_max(rect.min + Vec2::new(38.0, 0.0), rect.max - Vec2::new(14.0, 0.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    child.add(egui::TextEdit::singleline(text).hint_text(egui::RichText::new(hint).color(pal.text3)).frame(false).desired_width(inner.width()).font(FontId::proportional(14.0)).id(id))
 }
 
 /// A modal-style window centred in the viewport; returns false when closed.
@@ -89,11 +153,23 @@ pub fn modal(ctx: &egui::Context, pal: crate::theme::Palette, title: &str, width
     let screen = ctx.screen_rect();
     egui::Area::new(egui::Id::new(("scrim", title))).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-        ui.painter().rect_filled(rect, 0, Color32::from_black_alpha(140));
+        let a = ui.ctx().animate_bool_with_time(egui::Id::new(("scrim_a", title)), true, 0.15);
+        ui.painter().rect_filled(rect, 0, Color32::from_black_alpha((140.0 * a) as u8));
         if resp.clicked() { open = false; }
     });
-    egui::Window::new(egui::RichText::new(title).size(16.0).strong()).order(egui::Order::Foreground).collapsible(false).resizable(false).open(&mut open)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0]).fixed_size([width, 0.0]).frame(egui::Frame::window(&ctx.style()).fill(pal.panel).corner_radius(16).inner_margin(18)).show(ctx, add);
+    let mut close = false;
+    egui::Window::new(title).title_bar(false).order(egui::Order::Foreground).collapsible(false).resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0]).fixed_size([width, 0.0]).frame(egui::Frame::window(&ctx.style()).fill(pal.panel).corner_radius(18).inner_margin(egui::Margin { left: 22, right: 22, top: 14, bottom: 18 })).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(title).font(crate::theme::semi(18.0)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::button(ui, "close", 34.0, "", false, pal.accent).clicked() { close = true; }
+                });
+            });
+            ui.add_space(6.0);
+            add(ui);
+        });
+    if close { open = false; }
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { open = false; }
     open
 }

@@ -23,6 +23,7 @@ pub enum Cmd {
     Collage(Vec<Photo>),
     PickFolder(Purpose),
     ReapplyHotkeys,
+    HotkeysOff,
     SetLanguage,
     SetAutostart(bool),
     Quit,
@@ -167,6 +168,9 @@ impl Core {
     pub fn accent(&self) -> Color32 { self.pal.accent }
 
     /// "Control+PrintScreen" for display: "Ctrl + PrtSc".
+    /// 0.5..1; early native builds stored a percentage, the web version a fraction.
+    pub fn viewer_opacity(&self) -> f32 { let o = self.s_f64("viewerOpacity", 0.92); (if o > 1.0 { o / 100.0 } else { o }).clamp(0.0, 1.0) as f32 }
+
     pub fn hotkey_label(&self, mode: &str) -> String {
         let def = DEFAULT_HOTKEYS.iter().find(|d| d.0 == mode).map(|d| d.1).unwrap_or("");
         let hk = self.settings.get("hotkeys").and_then(|h| h.get(mode)).and_then(|v| v.as_str()).unwrap_or(def);

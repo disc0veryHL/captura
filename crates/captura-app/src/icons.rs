@@ -75,9 +75,10 @@ pub fn paint(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) {
 pub fn button(ui: &mut egui::Ui, name: &str, size: f32, tip: &str, on: bool, accent: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
     let hovered = resp.hovered();
-    if hovered || on { ui.painter().rect_filled(rect, 8.0, if on { accent.linear_multiply(0.2) } else { ui.visuals().widgets.hovered.weak_bg_fill }); }
-    let col = if on { accent } else if hovered { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
-    paint(ui.painter(), rect.shrink(size * 0.22), name, col);
+    let h = ui.ctx().animate_bool_with_time(resp.id, hovered || on, 0.12);
+    if h > 0.0 { ui.painter().rect_filled(rect, 10.0, if on { accent.linear_multiply(0.2) } else { ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(h) }); }
+    let col = if on { accent } else { ui.visuals().text_color().lerp_to_gamma(ui.visuals().strong_text_color(), h) };
+    paint(ui.painter(), rect.shrink(if size >= 40.0 { size * 0.22 } else { (size - 18.0) / 2.0 }), name, col);
     if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
 }
 

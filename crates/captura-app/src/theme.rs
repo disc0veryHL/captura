@@ -61,7 +61,7 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     v.window_fill = p.panel;
     v.extreme_bg_color = p.bg2;
     v.faint_bg_color = p.panel2;
-    v.window_stroke = Stroke::new(1.0, p.line);
+    v.window_stroke = Stroke::new(1.0, p.line2);
     v.override_text_color = Some(p.text);
     v.hyperlink_color = p.accent;
     v.selection.bg_fill = p.accent.linear_multiply(0.45);
@@ -76,15 +76,27 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text2);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
     v.window_corner_radius = CornerRadius::same(14);
-    v.menu_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(12);
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(if p.dark { 150 } else { 50 }) };
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(12.0, 6.0);
         s.spacing.slider_width = 160.0;
+        s.spacing.menu_margin = egui::Margin::same(6);
+        s.spacing.combo_height = 320.0;
         s.interaction.tooltip_delay = 0.4;
+        // thin always-visible scrollbar like the old web UI (12 px gutter, 6 px pill)
+        let mut sc = egui::style::ScrollStyle::solid();
+        sc.bar_width = 12.0; sc.bar_inner_margin = 3.0; sc.bar_outer_margin = 0.0; sc.handle_min_length = 32.0;
+        sc.dormant_background_opacity = 0.0; sc.active_background_opacity = 0.0; sc.interact_background_opacity = 0.0;
+        sc.foreground_color = false;
+        s.spacing.scroll = sc;
     });
 }
+
+/// Semibold face used for titles, brand and section headings.
+pub fn semi(size: f32) -> egui::FontId { egui::FontId::new(size, FontFamily::Name("semibold".into())) }
 
 /// Segoe UI (Latin, Cyrillic) plus a CJK font from the system, loaded at run time
 /// (nothing bundled, so no font licence ends up in the binary).
@@ -107,5 +119,14 @@ pub fn install_fonts(ctx: &egui::Context) {
         let list = fonts.families.entry(fam).or_default();
         for (i, n) in added.iter().enumerate() { list.insert(i, n.clone()); }
     }
+    // Segoe UI Semibold for headings (the old UI used weight 600); falls back to the regular face
+    let mut semi = added.clone();
+    if let Ok(b) = std::fs::read(dir.join("seguisb.ttf")) {
+        fonts.font_data.insert("segoe_sb".into(), std::sync::Arc::new(FontData::from_owned(b)));
+        semi.retain(|n| n != "segoe");
+        semi.insert(0, "segoe_sb".into());
+        semi.insert(1, "segoe".into());
+    }
+    fonts.families.insert(FontFamily::Name("semibold".into()), semi);
     ctx.set_fonts(fonts);
 }
